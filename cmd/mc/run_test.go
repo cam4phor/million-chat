@@ -1,0 +1,101 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/million-chat/mc/internal/store/storetest"
+)
+
+func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+func TestLoadConfig_Defaults(t *testing.T) {
+	cfg, err := loadConfig(env(map[string]string{
+		"DATABASE_URL": "postgres://u:p@h/db", "MC_APP_SECRET": "s3cret-value", "MC_VERIFY_TOKEN": "v3rify-value",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.StepWorkers != 200 || cfg.Addr != ":8080" {
+		t.Fatalf("cfg = %+v, want 200 workers on :8080", cfg)
+	}
+}
+
+func TestLoadConfig_Overrides(t *testing.T) {
+	cfg, err := loadConfig(env(map[string]string{
+		"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_STEP_WORKERS": "50", "MC_ADDR": ":9999",
+	}))
+	if err != nil || cfg.StepWorkers != 50 || cfg.Addr != ":9999" {
+		t.Fatalf("cfg = %+v, err = %v", cfg, err)
+	}
+}
+
+// A missing or bad setting is an error that names the variable and never
+// repeats a value.
+func TestLoadConfig_Errors(t *testing.T) {
+	full := map[string]string{"DATABASE_URL": "postgres://u:hunter2@h/db", "MC_APP_SECRET": "topsecret", "MC_VERIFY_TOKEN": "tok"}
+	for _, name := range []string{"DATABASE_URL", "MC_APP_SECRET", "MC_VERIFY_TOKEN"} {
+		m := map[string]string{}
+		for k, v := range full {
+			if k != name {
+				m[k] = v
+			}
+		}
+		_, err := loadConfig(env(m))
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("without %s: err = %v, want it to name the variable", name, err)
+		}
+	}
+	for _, bad := range []string{"0", "-3", "many"} {
+		m := map[string]string{"MC_STEP_WORKERS": bad}
+		for k, v := range full {
+			m[k] = v
+		}
+		_, err := loadConfig(env(m))
+		if err == nil || !strings.Contains(err.Error(), "MC_STEP_WORKERS") {
+			t.Errorf("MC_STEP_WORKERS=%q: err = %v", bad, err)
+		}
+		for _, v := range full {
+			if err != nil && strings.Contains(err.Error(), v) {
+				t.Errorf("error repeats a setting value: %v", err)
+			}
+		}
+	}
+}
+
+func TestHealthz(t *testing.T) {
+	pool := storetest.FreshDB(t)
+	h := healthz(pool)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("healthy pool: %d, want 200", rec.Code)
+	}
+	pool.Close()
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("closed pool: %d, want 503", rec.Code)
+	}
+}
+
+func TestStubMeta_EveryCallErrors(t *testing.T) {
+	m := stubMeta{}
+	ctx := context.Background()
+	_, e1 := m.SendDM(ctx, 1, "u", metaMessage())
+	_, e2 := m.PrivateReply(ctx, 1, "c", metaMessage())
+	_, e3 := m.PublicReply(ctx, 1, "c", "t")
+	_, e4 := m.FollowCheck(ctx, 1, "u")
+	_, e5 := m.RecentOutgoing(ctx, 1, "u", testNow)
+	_, e6 := m.ListComments(ctx, 1, "m", testNow)
+	_, e7 := m.SubscribedApps(ctx, 1)
+	e8 := m.Subscribe(ctx, 1)
+	for i, err := range []error{e1, e2, e3, e4, e5, e6, e7, e8} {
+		if err == nil || !strings.Contains(err.Error(), "real Meta client is slice 2") {
+			t.Errorf("call %d: err = %v", i+1, err)
+		}
+	}
+}

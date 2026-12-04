@@ -1,0 +1,49 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+)
+
+// config is the whole of `mc run`'s settings. It comes from the environment
+// only; values are never printed.
+type config struct {
+	DatabaseURL string
+	AppSecret   string
+	VerifyToken string
+	StepWorkers int    // MC_STEP_WORKERS, default 200 (design §3.2)
+	Addr        string // MC_ADDR, default :8080
+}
+
+// loadConfig reads the settings through getenv. An error names the variable,
+// never its value.
+func loadConfig(getenv func(string) string) (config, error) {
+	cfg := config{
+		DatabaseURL: getenv("DATABASE_URL"),
+		AppSecret:   getenv("MC_APP_SECRET"),
+		VerifyToken: getenv("MC_VERIFY_TOKEN"),
+		StepWorkers: 200,
+		Addr:        ":8080",
+	}
+	var errs []error
+	for _, v := range []struct{ name, val string }{
+		{"DATABASE_URL", cfg.DatabaseURL}, {"MC_APP_SECRET", cfg.AppSecret}, {"MC_VERIFY_TOKEN", cfg.VerifyToken},
+	} {
+		if v.val == "" {
+			errs = append(errs, fmt.Errorf("%s is not set", v.name))
+		}
+	}
+	if s := getenv("MC_STEP_WORKERS"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 {
+			errs = append(errs, errors.New("MC_STEP_WORKERS must be a whole number of at least 1"))
+		} else {
+			cfg.StepWorkers = n
+		}
+	}
+	if a := getenv("MC_ADDR"); a != "" {
+		cfg.Addr = a
+	}
+	return cfg, errors.Join(errs...)
+}

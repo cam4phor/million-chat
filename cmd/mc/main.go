@@ -11,13 +11,25 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: mc migrate")
+		fmt.Fprintln(os.Stderr, "usage: mc migrate | mc run")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
 	case "migrate":
 		if err := migrate(context.Background()); err != nil {
 			fmt.Fprintln(os.Stderr, "mc migrate:", err)
+			os.Exit(1)
+		}
+	case "run":
+		cfg, err := loadConfig(os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "mc run:", err)
+			os.Exit(1)
+		}
+		ctx, stop := signalContext()
+		defer stop()
+		if err := run(ctx, cfg); err != nil {
+			fmt.Fprintln(os.Stderr, "mc run:", err)
 			os.Exit(1)
 		}
 	default:

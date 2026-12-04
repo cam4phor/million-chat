@@ -26,6 +26,7 @@ import (
 	"github.com/million-chat/mc/internal/meta/metafake"
 	"github.com/million-chat/mc/internal/model"
 	"github.com/million-chat/mc/internal/router"
+	"github.com/million-chat/mc/internal/store"
 	"github.com/million-chat/mc/internal/store/storetest"
 )
 
@@ -195,20 +196,8 @@ func (w *World) Account(name string) int64 {
 	if err != nil {
 		w.T.Fatalf("scenario: Account(%q): %v", name, err)
 	}
-	buckets := []struct {
-		kind          model.LimitKind
-		rate, ceiling float64
-	}{
-		{model.LimitPrivateReply, engine.PrivateReplyStartPerHour, engine.PrivateReplyCeilingHour},
-		{model.LimitSendAPI, engine.SendAPIPerSecond * 3600, engine.SendAPIPerSecond * 3600},
-		{model.LimitCommentReply, engine.CommentReplyPerHour, engine.CommentReplyPerHour},
-		{model.LimitProfileRead, engine.ProfileReadPerHour, engine.ProfileReadPerHour},
-		{model.LimitConvRead, engine.ConvReadPerSecond * 3600, engine.ConvReadPerSecond * 3600},
-		{model.LimitAll, 0, 0}, // account-wide pause row only
-	}
-	for _, b := range buckets {
-		w.exec(`INSERT INTO rate_buckets (ig_account_id, limit_kind, rate, ceiling, next_slot)
-			VALUES ($1, $2, $3, $4, $5)`, id, b.kind, b.rate, b.ceiling, now)
+	if err := store.InTx(w.Ctx, w.Pool, func(tx pgx.Tx) error { return store.CreateBuckets(w.Ctx, tx, id, now) }); err != nil {
+		w.T.Fatalf("scenario: Account(%q): buckets: %v", name, err)
 	}
 	return id
 }

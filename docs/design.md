@@ -206,10 +206,10 @@ The job queue is **River** (https://riverqueue.com), a Go library that keeps job
 | workflows | id, ig_account_id, media_id, draft_steps (jsonb), live_steps (jsonb), keywords, dm_keyword, status (active, paused, unpublished), published_at | one row per reel; **unique (ig_account_id, media_id)** |
 | contacts | id, ig_account_id, ig_user_id, username, window_until, last_run_at | a person per account; **unique (ig_account_id, ig_user_id)**. The person id in a comment (`from.id`) and in a DM (`sender.id`) is the same (observed for 10 of 10 people, §12.1). |
 | comments | comment_id (pk), ig_account_id, media_id, contact_id, text, payload (nulled after 3 days), commented_at (Meta's timestamp), received_at, outcome (matched, repeat, repeat_moved, repeat_resent, no_workflow, own, no_keyword) | every comment; the ledger's first row |
-| runs | id, workflow_id, comment_id (nullable), steps (jsonb copy), ig_account_id, contact_id, origin (comment, dm), state, step, attempt, greeting_resent (bool), limit_kind, created_at, due_at, call_started_at, button_sent_at | the queue of work and the single record of a step; unique (workflow_id, contact_id); partial index (ig_account_id, limit_kind, created_at) where state = 'Queued' |
+| runs | id, workflow_id, comment_id (nullable), steps (jsonb copy), ig_account_id, contact_id, origin (comment, dm), state, step, attempt, greeting_resent (bool), limit_kind, created_at, due_at, dispatched_at, call_started_at, button_sent_at, expired_by (empty, `deadline` or `unpublish`) | the queue of work and the single record of a step; unique (workflow_id, contact_id); partial index (ig_account_id, limit_kind, created_at) where state = 'Queued' |
 | run_steps | run_id, step, attempt, state (sent, skipped, failed, uncertain), meta_error_code, meta_error_subcode, done_at | the ledger's action rows; unique (run_id, step, attempt) |
 | message_dedup | mid (pk), seen_at | taps and DMs; deleted after 48 h. Separate from `comments` because comments are kept 14 days and messaging keys only 48 h. |
-| rate_buckets | (ig_account_id, limit_kind) pk, rate, ceiling, next_slot, paused_until, backoff_level, busy_clean_hours | limit_kind `all` is the account-wide pause |
+| rate_buckets | (ig_account_id, limit_kind) pk, rate, ceiling, next_slot, paused_until, backoff_level, busy_clean_hours, hour_started_at, hour_released, hour_backlog_left, hour_throttled, ramp_hold_until | limit_kind `all` is the account-wide pause; the `hour_*` columns are the dispatcher's bookkeeping for the current hour (the ramp, §8.6), `ramp_hold_until` is the end of the 24 h hold after a throttle. Six rows are created when an account connects. |
 | dead_letters | id, payload, error, received_at | webhook entries that could not be stored; 14 days |
 | river_job | River's own schema | args carry run_id and attempt |
 
@@ -598,3 +598,6 @@ Answered before the build where possible, and at the latest in the first deploy:
 | 4 Dec 2026 | A tap proves delivery of its step; pause is one state (Held); only private replies are retried |
 | 4 Dec 2026 | Design frozen; new edge cases become scenarios and tests |
 | 4 Dec 2026 | Owner review of scenarios: an uncertain DM greeting is checked and re-sent once (S11, S33); a repeat comment re-anchors or re-sends the greeting once (S15, S34) |
+| 4 Dec 2026 | `runs.expired_by` (`deadline` or `unpublish`): `advance` row 4 and T2 must know whether a run expired by unpublish, which restarts differently |
+| 4 Dec 2026 | `runs.dispatched_at`: the sweeper's "Dispatched for more than 2 minutes" needs a dispatch time (§8.5) |
+| 4 Dec 2026 | `rate_buckets` hour columns and `ramp_hold_until`: the ramp needs the current hour's release count, backlog and throttle flags, and the hold after a throttle (§8.6) |
