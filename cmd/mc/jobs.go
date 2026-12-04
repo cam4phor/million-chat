@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/dispatch"
@@ -22,21 +23,21 @@ type dispatcherArgs struct{}
 
 func (dispatcherArgs) Kind() string { return "dispatcher" }
 func (dispatcherArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: "dispatcher", MaxAttempts: 1}
+	return periodicOpts("dispatcher")
 }
 
 type sweeperArgs struct{}
 
 func (sweeperArgs) Kind() string { return "sweeper" }
 func (sweeperArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: "sweeper", MaxAttempts: 1}
+	return periodicOpts("sweeper")
 }
 
 type subscriptionArgs struct{}
 
 func (subscriptionArgs) Kind() string { return "subscription" }
 func (subscriptionArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: "subscription", MaxAttempts: 1}
+	return periodicOpts("subscription")
 }
 
 // The river client the dispatch functions insert jobs through is the one
@@ -55,10 +56,7 @@ type dispatcherWorker struct {
 }
 
 func (w dispatcherWorker) Work(ctx context.Context, _ *river.Job[dispatcherArgs]) error {
-	_, err := dispatch.WithAdvisoryLock(ctx, w.d.pool, dispatch.LockDispatcher, func(pgx.Tx) error {
-		return dispatch.Tick(ctx, w.d.pool, w.d.clk, w.d.riv(), w.d.stepWorkers)
-	})
-	return err
+	return dispatch.Dispatch(ctx, w.d.pool, w.d.clk, w.d.riv(), w.d.stepWorkers)
 }
 
 func (dispatcherWorker) Timeout(*river.Job[dispatcherArgs]) time.Duration { return 30 * time.Second }
@@ -98,4 +96,14 @@ func periodicJobs() []*river.PeriodicJob {
 		every(time.Minute, sweeperArgs{}),
 		every(time.Hour, subscriptionArgs{}),
 	}
+}
+
+// periodicOpts: one attempt, and no new job while one of the kind is waiting
+// or running, so a slow tick cannot pile up a backlog of ticks.
+func periodicOpts(queue string) river.InsertOpts {
+	return river.InsertOpts{Queue: queue, MaxAttempts: 1, UniqueOpts: river.UniqueOpts{
+		ByArgs: true,
+		ByState: []rivertype.JobState{rivertype.JobStatePending, rivertype.JobStateAvailable, rivertype.JobStateRunning,
+			rivertype.JobStateScheduled, rivertype.JobStateRetryable},
+	}}
 }

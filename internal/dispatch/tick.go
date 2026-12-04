@@ -23,8 +23,8 @@ import (
 // round-robin. Each account may have max(1, stepWorkers ÷ accounts with due
 // runs) runs Dispatched or Calling (§3.2).
 //
-// Run it under WithAdvisoryLock(LockDispatcher) so one replica ticks at a
-// time (§5.3). riv only inserts step jobs, inside the release transaction.
+// Production calls Dispatch, which adds the advisory lock. riv only inserts
+// step jobs, inside the release transaction.
 func Tick(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, riv *river.Client[pgx.Tx], stepWorkers int) error {
 	if err := store.InTx(ctx, pool, func(tx pgx.Tx) error { return RampHour(ctx, tx, clk) }); err != nil {
 		return err
@@ -77,4 +77,14 @@ func dueBuckets(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock) ([]buc
 		return nil, fmt.Errorf("dispatch: due buckets: %w", err)
 	}
 	return keys, nil
+}
+
+// Dispatch is Tick under the dispatcher's advisory lock, so one replica ticks
+// at a time (§5.3); on any other replica it returns at once. Like Sweep and
+// CheckSubscriptions, the lock is taken here and nowhere else.
+func Dispatch(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, riv *river.Client[pgx.Tx], stepWorkers int) error {
+	_, err := WithAdvisoryLock(ctx, pool, LockDispatcher, func(pgx.Tx) error {
+		return Tick(ctx, pool, clk, riv, stepWorkers)
+	})
+	return err
 }

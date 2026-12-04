@@ -340,10 +340,7 @@ const StepWorkers = 200
 func (w *World) Tick() {
 	w.T.Helper()
 	w.workRouteJobs()
-	_, err := dispatch.WithAdvisoryLock(w.Ctx, w.Pool, dispatch.LockDispatcher, func(pgx.Tx) error {
-		return dispatch.Tick(w.Ctx, w.Pool, w.Clock, w.River, StepWorkers)
-	})
-	if err != nil {
+	if err := dispatch.Dispatch(w.Ctx, w.Pool, w.Clock, w.River, StepWorkers); err != nil {
 		w.T.Fatalf("scenario: dispatcher tick: %v", err)
 	}
 	w.workStepJobs()

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/million-chat/mc/internal/store/storetest"
@@ -68,12 +69,20 @@ func TestLoadConfig_Errors(t *testing.T) {
 
 func TestHealthz(t *testing.T) {
 	pool := storetest.FreshDB(t)
-	h := healthz(pool)
+	var draining atomic.Bool
+	h := healthz(pool, &draining)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("healthy pool: %d, want 200", rec.Code)
 	}
+	draining.Store(true)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("draining: %d, want 503", rec.Code)
+	}
+	draining.Store(false)
 	pool.Close()
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -96,6 +105,24 @@ func TestStubMeta_EveryCallErrors(t *testing.T) {
 	for i, err := range []error{e1, e2, e3, e4, e5, e6, e7, e8} {
 		if err == nil || !strings.Contains(err.Error(), "real Meta client is slice 2") {
 			t.Errorf("call %d: err = %v", i+1, err)
+		}
+	}
+}
+
+func TestLoadConfig_DBMaxConns(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b"}
+	cfg, err := loadConfig(env(base))
+	if err != nil || cfg.DBMaxConns != 40 {
+		t.Fatalf("default: %+v, %v", cfg, err)
+	}
+	base["MC_DB_MAX_CONNS"] = "75"
+	if cfg, err = loadConfig(env(base)); err != nil || cfg.DBMaxConns != 75 {
+		t.Fatalf("75: %+v, %v", cfg, err)
+	}
+	for _, bad := range []string{"0", "3", "x"} {
+		base["MC_DB_MAX_CONNS"] = bad
+		if _, err := loadConfig(env(base)); err == nil || !strings.Contains(err.Error(), "MC_DB_MAX_CONNS") {
+			t.Errorf("%q: err = %v", bad, err)
 		}
 	}
 }

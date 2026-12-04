@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/ingest"
+	"github.com/million-chat/mc/internal/meta"
 	"github.com/million-chat/mc/internal/model"
 	"github.com/million-chat/mc/internal/router"
 	"github.com/million-chat/mc/internal/store"
@@ -31,26 +33,9 @@ var stepQueues = []model.Step{
 	model.StepFollowCheck, model.StepFollowAsk, model.StepLink,
 }
 
-// run is `mc run`: ingest and worker in one process (design §6). It returns
-// when ctx is cancelled (SIGINT or SIGTERM) after a graceful stop.
-func run(ctx context.Context, cfg config) error {
-	pool, err := store.Open(ctx, cfg.DatabaseURL)
-	if err != nil {
-		return err
-	}
-	defer pool.Close()
-
-	clk := clock.System{}
-	m := stubMeta{}
-	deps := &periodicDeps{pool: pool, clk: clk, meta: m, stepWorkers: cfg.StepWorkers}
-
-	workers := river.NewWorkers()
-	engine.AddStepWorkers(workers, pool, clk, func(s model.Step) engine.Action { return actions.New(m).ForStep(s) })
-	river.AddWorker(workers, actions.NewPickerWorker(pool, m, clk))
-	river.AddWorker(workers, dispatcherWorker{d: deps})
-	river.AddWorker(workers, sweeperWorker{d: deps})
-	river.AddWorker(workers, subscriptionWorker{d: deps})
-
+// queueConfig is the queue per job kind: route, picker, the three periodic
+// kinds, and one per step kind with MC_STEP_WORKERS workers.
+func queueConfig(cfg config) map[string]river.QueueConfig {
 	queues := map[string]river.QueueConfig{
 		"route":        {MaxWorkers: 10},
 		"picker":       {MaxWorkers: 5},
@@ -61,23 +46,60 @@ func run(ctx context.Context, cfg config) error {
 	for _, s := range stepQueues {
 		queues[string(s)] = river.QueueConfig{MaxWorkers: cfg.StepWorkers}
 	}
+	return queues
+}
+
+// wire builds the River client with its workers and queues. The route
+// worker needs the client, so it is registered after it. The Workers value
+// is returned so a test can check what is registered.
+func wire(pool *pgxpool.Pool, cfg config, clk clock.Clock, m meta.Meta) (*river.Client[pgx.Tx], *river.Workers, error) {
+	deps := &periodicDeps{pool: pool, clk: clk, meta: m, stepWorkers: cfg.StepWorkers}
+
+	workers := river.NewWorkers()
+	engine.AddStepWorkers(workers, pool, clk, func(s model.Step) engine.Action { return actions.New(m).ForStep(s) })
+	river.AddWorker(workers, actions.NewPickerWorker(pool, m, clk))
+	river.AddWorker(workers, dispatcherWorker{d: deps})
+	river.AddWorker(workers, sweeperWorker{d: deps})
+	river.AddWorker(workers, subscriptionWorker{d: deps})
+
 	riv, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Queues:       queues,
+		Queues:       queueConfig(cfg),
 		Workers:      workers,
 		PeriodicJobs: periodicJobs(),
 	})
 	if err != nil {
-		return fmt.Errorf("river client: %w", err)
+		return nil, nil, fmt.Errorf("river client: %w", err)
 	}
 	deps.riv = func() *river.Client[pgx.Tx] { return riv }
-	// The route worker inserts picker jobs through the client; it must be
-	// registered after the client exists.
 	if err := river.AddWorkerSafely(workers, router.NewRouteWorker(pool, clk, riv)); err != nil {
-		return fmt.Errorf("register route worker: %w", err)
+		return nil, nil, fmt.Errorf("register route worker: %w", err)
+	}
+	return riv, workers, nil
+}
+
+// run is `mc run`: ingest and worker in one process (design §6). It returns
+// when ctx is cancelled (SIGINT or SIGTERM) after a graceful stop.
+//
+// Shutdown order: /healthz turns 503 (a load balancer stops sending), the
+// HTTP server drains (no webhook can insert on a stopped client), River stops
+// softly (running jobs finish) and is cancelled if that takes too long, then
+// the pool closes.
+func run(ctx context.Context, cfg config) error {
+	pool, err := store.OpenSized(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	clk := clock.System{}
+	riv, _, err := wire(pool, cfg, clk, stubMeta{})
+	if err != nil {
+		return err
 	}
 
+	var draining atomic.Bool
 	mux := http.NewServeMux()
-	mux.Handle("GET /healthz", healthz(pool))
+	mux.Handle("GET /healthz", healthz(pool, &draining))
 	mux.Handle("/webhook", ingest.NewHandler(ingest.Config{AppSecret: []byte(cfg.AppSecret), VerifyToken: cfg.VerifyToken}, pool, clk, riv))
 	srv := &http.Server{Addr: cfg.Addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 
@@ -86,7 +108,7 @@ func run(ctx context.Context, cfg config) error {
 	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.ListenAndServe() }()
-	slog.Info("mc run: started", "addr", cfg.Addr, "step_workers", cfg.StepWorkers)
+	slog.Info("mc run: started", "addr", cfg.Addr, "step_workers", cfg.StepWorkers, "db_max_conns", cfg.DBMaxConns)
 
 	var runErr error
 	select {
@@ -95,22 +117,32 @@ func run(ctx context.Context, cfg config) error {
 	case runErr = <-serveErr:
 	}
 
-	// River first (soft stop: running jobs finish), then HTTP.
+	draining.Store(true)
 	stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := riv.Stop(stopCtx); err != nil {
-		slog.Error("mc run: river stop", "err", err)
-		runErr = errors.Join(runErr, err)
-	}
 	if err := srv.Shutdown(stopCtx); err != nil {
 		runErr = errors.Join(runErr, err)
+	}
+	riverCtx, cancelRiver := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelRiver()
+	if err := riv.Stop(riverCtx); err != nil {
+		slog.Error("mc run: river soft stop timed out, cancelling jobs", "err", err)
+		cancelCtx, cancelCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancelCancel()
+		if err := riv.StopAndCancel(cancelCtx); err != nil {
+			runErr = errors.Join(runErr, err)
+		}
 	}
 	return runErr
 }
 
-// healthz answers 200 when the pool pings, 503 otherwise.
-func healthz(pool *pgxpool.Pool) http.Handler {
+// healthz answers 200 when the pool pings, 503 otherwise or while draining.
+func healthz(pool *pgxpool.Pool, draining *atomic.Bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if draining.Load() {
+			http.Error(w, "shutting down", http.StatusServiceUnavailable)
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if err := pool.Ping(ctx); err != nil {

@@ -14,6 +14,7 @@ type config struct {
 	VerifyToken string
 	StepWorkers int    // MC_STEP_WORKERS, default 200 (design §3.2)
 	Addr        string // MC_ADDR, default :8080
+	DBMaxConns  int    // MC_DB_MAX_CONNS, default 40
 }
 
 // loadConfig reads the settings through getenv. An error names the variable,
@@ -25,6 +26,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		VerifyToken: getenv("MC_VERIFY_TOKEN"),
 		StepWorkers: 200,
 		Addr:        ":8080",
+		DBMaxConns:  40,
 	}
 	var errs []error
 	for _, v := range []struct{ name, val string }{
@@ -40,6 +42,14 @@ func loadConfig(getenv func(string) string) (config, error) {
 			errs = append(errs, errors.New("MC_STEP_WORKERS must be a whole number of at least 1"))
 		} else {
 			cfg.StepWorkers = n
+		}
+	}
+	if s := getenv("MC_DB_MAX_CONNS"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 4 {
+			errs = append(errs, errors.New("MC_DB_MAX_CONNS must be a whole number of at least 4"))
+		} else {
+			cfg.DBMaxConns = n
 		}
 	}
 	if a := getenv("MC_ADDR"); a != "" {
