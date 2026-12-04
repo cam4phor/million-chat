@@ -3,8 +3,10 @@ package graph
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/million-chat/mc/internal/meta"
 )
@@ -52,40 +54,141 @@ func (c *Client) ExchangePages(ctx context.Context, code, redirectURI string) ([
 	if err != nil {
 		return nil, err
 	}
-	q := url.Values{"fields": {"id,name,access_token,instagram_business_account{id,username,profile_picture_url}"}, "limit": {"100"}}
+	listed, err := c.listPages(ctx, long)
+	if err != nil {
+		return nil, err
+	}
+	// Under Facebook Login for Business, a Page owned by a business portfolio
+	// can be missing from /me/accounts. The token's granted Page ids are
+	// read too, and each missing one is fetched directly.
+	granted, gerr := c.grantedPageIDs(ctx, long)
+	if gerr != nil {
+		slog.Warn("graph: could not read the granted pages; using /me/accounts only", "err", gerr)
+	}
+	pages := listed
+	seen := map[string]bool{}
+	for _, p := range listed {
+		seen[p.ID] = true
+	}
+	for _, id := range granted {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		p, err := c.fetchPage(ctx, long, id)
+		if err != nil {
+			slog.Warn("graph: could not read a granted page", "page", id, "err", err)
+			continue
+		}
+		if p.ID != "" && p.Token != "" {
+			pages = append(pages, p)
+		}
+	}
+	for _, p := range pages {
+		slog.Info("graph: facebook page granted", "page", p.ID, "name", p.Name, "instagram", p.IGUserID)
+	}
+	slog.Info("graph: facebook pages read", "listed", len(listed), "granted_ids", len(granted), "usable", len(pages))
+	return pages, nil
+}
+
+// pageFields are read for each Page.
+const pageFields = "id,name,access_token,instagram_business_account{id,username,profile_picture_url}"
+
+type pageJSON struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	AccessToken string `json:"access_token"`
+	IG          *struct {
+		ID         string `json:"id"`
+		Username   string `json:"username"`
+		PictureURL string `json:"profile_picture_url"`
+	} `json:"instagram_business_account"`
+}
+
+func (d pageJSON) page() meta.Page {
+	p := meta.Page{ID: d.ID, Name: d.Name, Token: d.AccessToken}
+	if d.IG != nil {
+		p.IGUserID, p.IGUsername, p.IGPictureURL = d.IG.ID, d.IG.Username, d.IG.PictureURL
+	}
+	return p
+}
+
+// listPages is /me/accounts: the Pages the user manages, each with its token.
+func (c *Client) listPages(ctx context.Context, userToken string) ([]meta.Page, error) {
+	q := url.Values{"fields": {pageFields}, "limit": {"100"}}
 	raw, err := c.exec(ctx, call{kind: "fb_pages", method: http.MethodGet,
 		url:    c.cfg.FBGraphBase + "/" + c.cfg.Version + "/me/accounts?" + q.Encode(),
-		bearer: long, redact: []string{long}})
+		bearer: userToken, redact: []string{userToken}})
 	if err != nil {
 		return nil, err
 	}
 	var b struct {
-		Data []struct {
-			ID          string `json:"id"`
-			Name        string `json:"name"`
-			AccessToken string `json:"access_token"`
-			IG          *struct {
-				ID         string `json:"id"`
-				Username   string `json:"username"`
-				PictureURL string `json:"profile_picture_url"`
-			} `json:"instagram_business_account"`
-		} `json:"data"`
+		Data []pageJSON `json:"data"`
 	}
 	if json.Unmarshal(raw, &b) != nil {
 		return nil, &meta.GraphError{}
 	}
 	pages := make([]meta.Page, 0, len(b.Data))
 	for _, d := range b.Data {
-		if d.ID == "" || d.AccessToken == "" {
-			continue
+		if d.ID != "" && d.AccessToken != "" {
+			pages = append(pages, d.page())
 		}
-		p := meta.Page{ID: d.ID, Name: d.Name, Token: d.AccessToken}
-		if d.IG != nil {
-			p.IGUserID, p.IGUsername, p.IGPictureURL = d.IG.ID, d.IG.Username, d.IG.PictureURL
-		}
-		pages = append(pages, p)
 	}
 	return pages, nil
+}
+
+// grantedPageIDs reads the token's granular scopes (debug_token, asked with
+// the app token) and returns the Page ids granted to pages_* permissions.
+func (c *Client) grantedPageIDs(ctx context.Context, userToken string) ([]string, error) {
+	appToken := c.cfg.AppID + "|" + c.cfg.AppSecret
+	q := url.Values{"input_token": {userToken}}
+	raw, err := c.exec(ctx, call{kind: "fb_debug_token", method: http.MethodGet,
+		url:    c.cfg.FBGraphBase + "/" + c.cfg.Version + "/debug_token?" + q.Encode(),
+		bearer: appToken, redact: []string{userToken, appToken, c.cfg.AppSecret}})
+	if err != nil {
+		return nil, err
+	}
+	var b struct {
+		Data struct {
+			Scopes []struct {
+				Scope     string   `json:"scope"`
+				TargetIDs []string `json:"target_ids"`
+			} `json:"granular_scopes"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &b) != nil {
+		return nil, &meta.GraphError{}
+	}
+	var ids []string
+	seen := map[string]bool{}
+	for _, s := range b.Data.Scopes {
+		if !strings.HasPrefix(s.Scope, "pages_") {
+			continue
+		}
+		for _, id := range s.TargetIDs {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids, nil
+}
+
+// fetchPage reads one Page and its token with the user token.
+func (c *Client) fetchPage(ctx context.Context, userToken, id string) (meta.Page, error) {
+	q := url.Values{"fields": {pageFields}}
+	raw, err := c.exec(ctx, call{kind: "fb_page", method: http.MethodGet,
+		url:    c.cfg.FBGraphBase + "/" + c.cfg.Version + "/" + url.PathEscape(id) + "?" + q.Encode(),
+		bearer: userToken, redact: []string{userToken}})
+	if err != nil {
+		return meta.Page{}, err
+	}
+	var d pageJSON
+	if json.Unmarshal(raw, &d) != nil {
+		return meta.Page{}, &meta.GraphError{}
+	}
+	return d.page(), nil
 }
 
 // fbToken GETs a Facebook token endpoint and returns access_token.

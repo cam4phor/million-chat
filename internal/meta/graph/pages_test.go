@@ -247,6 +247,18 @@ func TestExchangePages(t *testing.T) {
 				{"id":"P1","name":"Shop","access_token":"PT1","instagram_business_account":{"id":"1784","username":"shop","profile_picture_url":"https://img/p.jpg"}},
 				{"id":"P2","name":"Other","access_token":"PT2"},
 				{"id":"P3","name":"No token"}]}`))
+		case r.URL.Path == "/v27.0/debug_token":
+			if r.Header.Get("Authorization") != "Bearer APP|SEC" || q.Get("input_token") != "LONG" {
+				t.Errorf("debug_token auth = %q input = %q", r.Header.Get("Authorization"), q.Get("input_token"))
+			}
+			w.Write([]byte(`{"data":{"granular_scopes":[
+				{"scope":"pages_show_list","target_ids":["P1","P9"]},
+				{"scope":"instagram_basic","target_ids":["1784"]}]}}`))
+		case r.URL.Path == "/v27.0/P9":
+			if r.Header.Get("Authorization") != "Bearer LONG" {
+				t.Errorf("page fetch auth = %q", r.Header.Get("Authorization"))
+			}
+			w.Write([]byte(`{"id":"P9","name":"Business Page","access_token":"PT9","instagram_business_account":{"id":"1785","username":"biz"}}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -258,11 +270,32 @@ func TestExchangePages(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []meta.Page{{ID: "P1", Name: "Shop", Token: "PT1", IGUserID: "1784", IGUsername: "shop", IGPictureURL: "https://img/p.jpg"}, {ID: "P2", Name: "Other", Token: "PT2"}}
-	if len(pages) != 2 || pages[0] != want[0] || pages[1] != want[1] {
+	want = append(want, meta.Page{ID: "P9", Name: "Business Page", Token: "PT9", IGUserID: "1785", IGUsername: "biz"})
+	if len(pages) != 3 || pages[0] != want[0] || pages[1] != want[1] || pages[2] != want[2] {
 		t.Fatalf("pages = %+v", pages)
 	}
-	if len(got) != 3 {
+	// code, long-lived, /me/accounts, debug_token, then only the missing Page.
+	if len(got) != 5 || got[4] != "/v27.0/P9" {
 		t.Fatalf("calls = %v", got)
+	}
+}
+
+func TestExchangePages_DebugTokenFailureKeepsListedPages(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v27.0/oauth/access_token":
+			w.Write([]byte(`{"access_token":"T"}`))
+		case "/v27.0/me/accounts":
+			w.Write([]byte(`{"data":[{"id":"P1","name":"Shop","access_token":"PT1"}]}`))
+		default:
+			graphErr(w, 400, `{"error":{"code":100,"message":"no"}}`)
+		}
+	}))
+	defer srv.Close()
+	c := New(Config{FBGraphBase: srv.URL, Version: "v27.0", AppID: "APP", AppSecret: "SEC", HTTP: srv.Client()}, tokSrc{}, nil)
+	pages, err := c.ExchangePages(context.Background(), "C", "https://cb")
+	if err != nil || len(pages) != 1 || pages[0].ID != "P1" {
+		t.Fatalf("pages = %+v, %v", pages, err)
 	}
 }
 
