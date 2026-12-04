@@ -91,4 +91,8 @@ type Run struct {
 	CallStartedAt  *time.Time
 	ButtonSentAt   *time.Time
 	ExpiredBy      string // "", "deadline", "unpublish"
+
+	// Loaded by T4a, not columns of runs (R23).
+	ContactIGUserID string
+	CommentedAt     *time.Time
 }
