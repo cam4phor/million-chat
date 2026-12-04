@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"time"
+
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"testing"
 
 	"github.com/riverqueue/river"
@@ -132,5 +135,66 @@ func TestPeriodicJobsAreUnique(t *testing.T) {
 		if first.UniqueSkippedAsDuplicate || !second.UniqueSkippedAsDuplicate {
 			t.Errorf("%s: skipped first=%v second=%v, want false, true", args.Kind(), first.UniqueSkippedAsDuplicate, second.UniqueSkippedAsDuplicate)
 		}
+	}
+}
+
+type blockArgs struct{}
+
+func (blockArgs) Kind() string { return "block" }
+
+type blockWorker struct {
+	river.WorkerDefaults[blockArgs]
+	started chan struct{}
+	release chan struct{}
+	ctxErr  chan error
+}
+
+func (w blockWorker) Work(ctx context.Context, _ *river.Job[blockArgs]) error {
+	close(w.started)
+	<-w.release
+	w.ctxErr <- ctx.Err()
+	return nil
+}
+
+// Cancelling the signal context must not cancel a running job: the soft stop
+// lets it finish.
+func TestStartRiver_SignalDoesNotCancelRunningJob(t *testing.T) {
+	pool := storetest.MigratedDB(t)
+	w := blockWorker{started: make(chan struct{}), release: make(chan struct{}), ctxErr: make(chan error, 1)}
+	workers := river.NewWorkers()
+	river.AddWorker(workers, w)
+	riv, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
+		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}}, Workers: workers,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signalCtx, signal := context.WithCancel(t.Context())
+	if err := startRiver(signalCtx, riv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := riv.Insert(t.Context(), blockArgs{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-w.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("job never started")
+	}
+	signal() // SIGTERM arrives
+	time.Sleep(300 * time.Millisecond)
+	close(w.release)
+	select {
+	case err := <-w.ctxErr:
+		if err != nil {
+			t.Fatalf("running job's context was cancelled by the signal: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("job never finished")
+	}
+	stop, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := riv.Stop(stop); err != nil {
+		t.Fatalf("Stop: %v", err)
 	}
 }

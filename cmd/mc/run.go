@@ -103,7 +103,7 @@ func run(ctx context.Context, cfg config) error {
 	mux.Handle("/webhook", ingest.NewHandler(ingest.Config{AppSecret: []byte(cfg.AppSecret), VerifyToken: cfg.VerifyToken}, pool, clk, riv))
 	srv := &http.Server{Addr: cfg.Addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 
-	if err := riv.Start(ctx); err != nil {
+	if err := startRiver(ctx, riv); err != nil {
 		return fmt.Errorf("start river: %w", err)
 	}
 	serveErr := make(chan error, 1)
@@ -134,6 +134,14 @@ func run(ctx context.Context, cfg config) error {
 		}
 	}
 	return runErr
+}
+
+// startRiver starts the client on a context that survives ctx's
+// cancellation: River cancels running jobs when the context given to Start
+// is cancelled, which would make the soft stop in run a hard stop. The
+// client is stopped only through Stop and StopAndCancel.
+func startRiver(ctx context.Context, riv *river.Client[pgx.Tx]) error {
+	return riv.Start(context.WithoutCancel(ctx))
 }
 
 // healthz answers 200 when the pool pings, 503 otherwise or while draining.

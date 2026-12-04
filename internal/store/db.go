@@ -3,6 +3,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -19,7 +20,8 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 func OpenSized(ctx context.Context, url string, maxConns int) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		return nil, fmt.Errorf("store: parse database url: %w", err)
+		// The driver's message can quote the URL, password included.
+		return nil, errors.New("store: parse DATABASE_URL: invalid")
 	}
 	if maxConns > 0 {
 		cfg.MaxConns = int32(maxConns)
