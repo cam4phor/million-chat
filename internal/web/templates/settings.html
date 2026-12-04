@@ -16,6 +16,18 @@
       <p class="hint">The most greetings sent per hour. Current rate: {{printf "%.0f" .Rate}} per hour.</p>
       <button type="submit">Save</button>
     </form>
+    {{if .CanLinkPage}}
+    {{if .PageName}}
+    <p>Facebook Page: <strong>{{.PageName}}</strong>. DMs go out through this Page.</p>
+    <form method="post" action="/settings/accounts/{{.ID}}/page/unlink" class="inline">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit" class="secondary">Unlink Page</button>
+    </form>
+    {{else if eq .Status "active" "unsubscribed"}}
+    <p>No Facebook Page is linked. DMs go out with the Instagram account's own token.</p>
+    <p><a class="button secondary" href="/auth/facebook/start?account={{.ID}}">Connect Facebook Page</a></p>
+    {{end}}
+    {{end}}
     {{if eq .Status "active"}}
     <form method="post" action="/settings/accounts/{{.ID}}/disconnect" class="inline">
       <input type="hidden" name="csrf" value="{{$.CSRF}}">

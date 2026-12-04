@@ -55,11 +55,7 @@ func runResubscribe(ctx context.Context, pool *pgxpool.Pool, cfg config, out io.
 		return fmt.Errorf("token key: %w", err)
 	}
 	clk := clock.System{}
-	gc := graph.New(graph.Config{
-		GraphBase: cfg.GraphBase, Version: cfg.GraphVersion,
-		AppID: cfg.AppID, AppSecret: cfg.AppSecret, OAuthURL: cfg.IGOAuthURL, TokenURL: cfg.IGTokenURL,
-		Now: clk.Now,
-	}, dbTokens{pool: pool, box: box, clk: clk}, nil)
+	gc := graph.New(graphConfig(cfg, clk), dbTokens{pool: pool, box: box, clk: clk}, nil)
 	riv, err := insertOnly(pool)
 	if err != nil {
 		return err

@@ -96,6 +96,22 @@ type Accounts interface {
 	ListReels(ctx context.Context, acct int64, after string) (reels []Reel, next string, err error)
 }
 
+// Pages is Facebook Login for linking the Facebook Page of a connected
+// Instagram account. DMs then go out with the Page token, which Meta meters
+// per Page instead of per Instagram account.
+type Pages interface {
+	PageAuthorizeURL(state, redirectURI string) string
+	// ExchangePages trades the code for a long-lived user token and lists
+	// the Pages that user manages, each with its Page token. The user token
+	// is not returned or kept.
+	ExchangePages(ctx context.Context, code, redirectURI string) ([]Page, error)
+}
+
+// Page is a Facebook Page and the Instagram account linked to it ("" if none).
+type Page struct {
+	ID, Name, Token, IGUserID string
+}
+
 // Reel is one reel as listed for the reel picker.
 type Reel struct {
 	ID, Caption, MediaType, ThumbnailURL, Permalink string

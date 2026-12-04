@@ -41,8 +41,10 @@ type Deps struct {
 	River    *river.Client[pgx.Tx]
 	Meta     meta.Meta
 	Accounts meta.Accounts
-	Box      *secret.Box
-	Cfg      Config
+	// Pages links Facebook Pages for sending; nil hides the feature.
+	Pages meta.Pages
+	Box   *secret.Box
+	Cfg   Config
 	// Draining turns both listeners' /healthz to 503 during shutdown; nil
 	// means never draining.
 	Draining *atomic.Bool
@@ -98,6 +100,9 @@ func AdminHandler(d Deps) http.Handler {
 	mux.Handle("GET /auth/instagram/start", s.page(http.HandlerFunc(s.connectStart)))
 	mux.Handle("GET /auth/instagram/callback", s.page(http.HandlerFunc(s.connectCallback)))
 	mux.Handle("POST /api/accounts/{id}/disconnect", s.api(http.HandlerFunc(s.disconnect)))
+	mux.Handle("GET /auth/facebook/start", s.page(http.HandlerFunc(s.pageStart)))
+	mux.Handle("GET /auth/facebook/callback", s.page(http.HandlerFunc(s.pageCallback)))
+	mux.Handle("POST /settings/accounts/{id}/page/unlink", s.page(http.HandlerFunc(s.unlinkPage)))
 	s.registerAPI(mux)
 
 	s.registerPages(mux)

@@ -132,7 +132,8 @@ func (svc *Service) closeAccount(ctx context.Context, acct int64, status string)
 	}
 	now := svc.d.Clock.Now()
 	return store.InTx(ctx, svc.d.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE ig_accounts SET token_enc = NULL, token_expires_at = NULL, status = $2 WHERE id = $1`, acct, status); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE ig_accounts SET token_enc = NULL, token_expires_at = NULL, status = $2,
+			page_id = NULL, page_name = NULL, page_token_enc = NULL WHERE id = $1`, acct, status); err != nil {
 			return fmt.Errorf("web: close account: clear token: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE rate_buckets SET paused_until = GREATEST(COALESCE(paused_until, $2), $2)
@@ -182,7 +183,7 @@ func (s *server) connectCallback(w http.ResponseWriter, r *http.Request) {
 	// Single use: the row is deleted whatever happens next. Only the session
 	// that started it can use it.
 	var created time.Time
-	err := s.d.Pool.QueryRow(ctx, `DELETE FROM oauth_states WHERE state = $1 AND session_id = $2 RETURNING created_at`, state, sess.ID).Scan(&created)
+	err := s.d.Pool.QueryRow(ctx, `DELETE FROM oauth_states WHERE state = $1 AND session_id = $2 AND ig_account_id IS NULL RETURNING created_at`, state, sess.ID).Scan(&created)
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(http.StatusBadRequest, "The sign-in link was not recognised or was already used.")
 		return

@@ -32,6 +32,10 @@ type Config struct {
 	AppID, AppSecret string
 	// OAuthURL is the authorize page, TokenURL the short-lived code exchange.
 	OAuthURL, TokenURL string
+	// FBGraphBase is the Facebook Graph API (Page sends, Facebook Login),
+	// FBOAuthURL the Facebook Login dialog. FBConfigID, when set, is a
+	// Facebook Login for Business configuration used instead of a scope.
+	FBGraphBase, FBOAuthURL, FBConfigID string
 	// Now is the clock for token expiry; nil means time.Now.
 	Now func() time.Time
 	// CallTimeout bounds each call. Zero means engine.MetaCallDeadline.
@@ -42,12 +46,21 @@ type Config struct {
 func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(slog.String("GraphBase", c.GraphBase), slog.String("Version", c.Version),
 		slog.String("AppID", c.AppID), slog.String("AppSecret", "[redacted]"),
-		slog.String("OAuthURL", c.OAuthURL), slog.String("TokenURL", c.TokenURL))
+		slog.String("OAuthURL", c.OAuthURL), slog.String("TokenURL", c.TokenURL),
+		slog.String("FBGraphBase", c.FBGraphBase), slog.String("FBOAuthURL", c.FBOAuthURL), slog.String("FBConfigID", c.FBConfigID))
 }
 
 // TokenSource returns the account's ig_user_id and plaintext access token.
 type TokenSource interface {
 	Token(ctx context.Context, acct int64) (igUserID, token string, err error)
+}
+
+// PageTokenSource is optional on a TokenSource: the account's linked Facebook
+// Page and its token. PageToken returns store.ErrNoPageToken when the account
+// has none. DropPageToken unlinks a Page whose token Meta no longer accepts.
+type PageTokenSource interface {
+	PageToken(ctx context.Context, acct int64) (pageID, token string, err error)
+	DropPageToken(ctx context.Context, acct int64) error
 }
 
 // Observer sees every call's result. appUsagePct is the largest of call_count,
@@ -64,10 +77,11 @@ func (NopObserver) Call(string, int, int, float64) {}
 
 // Client implements the send calls of meta.Meta.
 type Client struct {
-	cfg  Config
-	ts   TokenSource
-	obs  Observer
-	http *http.Client
+	cfg   Config
+	ts    TokenSource
+	obs   Observer
+	http  *http.Client
+	pages PageTokenSource // nil: every send uses the Instagram token
 }
 
 // New builds a Client. A nil obs means NopObserver.
@@ -86,7 +100,9 @@ func New(cfg Config, ts TokenSource, obs Observer) *Client {
 		cfg.Now = time.Now
 	}
 	cfg.GraphBase = strings.TrimRight(cfg.GraphBase, "/")
-	return &Client{cfg: cfg, ts: ts, obs: obs, http: h}
+	cfg.FBGraphBase = strings.TrimRight(cfg.FBGraphBase, "/")
+	pages, _ := ts.(PageTokenSource)
+	return &Client{cfg: cfg, ts: ts, obs: obs, http: h, pages: pages}
 }
 
 // call is one HTTP request. bearer, when set, is sent as the Authorization

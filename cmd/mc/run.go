@@ -168,18 +168,14 @@ func runWith(ctx context.Context, cfg config, publicLn, adminLn net.Listener, op
 		return fmt.Errorf("token key: %w", err)
 	}
 	metrics := observe.New()
-	gc := graph.New(graph.Config{
-		GraphBase: cfg.GraphBase, Version: cfg.GraphVersion,
-		AppID: cfg.AppID, AppSecret: cfg.AppSecret, OAuthURL: cfg.IGOAuthURL, TokenURL: cfg.IGTokenURL,
-		Now: clk.Now,
-	}, dbTokens{pool: pool, box: box, clk: clk}, metrics) // a nil-safe *observe.Metrics
+	gc := graph.New(graphConfig(cfg, clk), dbTokens{pool: pool, box: box, clk: clk}, metrics) // a nil-safe *observe.Metrics
 	riv, _, err := wire(pool, cfg, clk, gc, gc, box, lim.Retention, metrics)
 	if err != nil {
 		return err
 	}
 
 	var draining atomic.Bool
-	deps := web.Deps{Pool: pool, Clock: clk, River: riv, Meta: gc, Accounts: gc, Box: box, Cfg: webConfig(cfg), Draining: &draining, Metrics: metrics}
+	deps := web.Deps{Pool: pool, Clock: clk, River: riv, Meta: gc, Accounts: gc, Pages: gc, Box: box, Cfg: webConfig(cfg), Draining: &draining, Metrics: metrics}
 	servers := []*http.Server{
 		{Handler: web.PublicHandler(deps), ReadHeaderTimeout: 10 * time.Second},
 		{Handler: web.AdminHandler(deps), ReadHeaderTimeout: 10 * time.Second},
@@ -262,4 +258,25 @@ func (d dbTokens) Token(ctx context.Context, acct int64) (string, string, error)
 		return "", "", err
 	}
 	return igUserID, token, nil
+}
+
+// PageToken is the account's linked Facebook Page and its token, or
+// store.ErrNoPageToken.
+func (d dbTokens) PageToken(ctx context.Context, acct int64) (string, string, error) {
+	return store.LoadPageToken(ctx, d.pool, d.box, acct)
+}
+
+// DropPageToken unlinks the account's Page.
+func (d dbTokens) DropPageToken(ctx context.Context, acct int64) error {
+	return store.ClearPageToken(ctx, d.pool, acct)
+}
+
+// graphConfig is the Graph client's settings from the run config.
+func graphConfig(cfg config, clk clock.Clock) graph.Config {
+	return graph.Config{
+		GraphBase: cfg.GraphBase, Version: cfg.GraphVersion,
+		AppID: cfg.AppID, AppSecret: cfg.AppSecret, OAuthURL: cfg.IGOAuthURL, TokenURL: cfg.IGTokenURL,
+		FBGraphBase: cfg.FBGraphBase, FBOAuthURL: cfg.FBOAuthURL, FBConfigID: cfg.FBConfigID,
+		Now: clk.Now,
+	}
 }

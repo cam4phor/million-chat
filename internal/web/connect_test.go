@@ -51,7 +51,7 @@ func newConnectEnv(t *testing.T) *cenv {
 	fake := metafake.New()
 	fake.SetExchange(meta.TokenGrant{Token: plainTok, ExpiresAt: t0.Add(60 * 24 * time.Hour)})
 	fake.SetProfile(meta.Profile{IGUserID: igUserID, Username: igProfile, PictureURL: "https://img.test/p.jpg"})
-	d := web.Deps{Pool: pool, Clock: clk, Meta: fake, Accounts: fake, Box: box, Cfg: web.Config{
+	d := web.Deps{Pool: pool, Clock: clk, Meta: fake, Accounts: fake, Pages: fake, Box: box, Cfg: web.Config{
 		AppSecret: "app-secret", VerifyToken: "verify-token", AdminURL: adminURL, PublicURL: "https://public.example",
 	}}
 	e := &env{pool: pool, clk: clk, admin: web.AdminHandler(d)}

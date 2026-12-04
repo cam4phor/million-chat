@@ -153,6 +153,16 @@ To add monitoring: `docker compose --profile monitoring up -d`. In Grafana (`htt
 
 Open `http://localhost:8081` (or your `MC_ADMIN_URL`, if you set one in step 2), sign in with the email and password from step 5, choose **Connect Instagram**, and approve. The account shows as active once the app has subscribed it to the webhook fields.
 
+### Optional: send DMs through your Facebook Page
+
+If your Instagram account is linked to a Facebook Page, million-chat can send DMs and private replies with the Page's token. Meta then counts those sends against the Page instead of the Instagram account. Public comment replies and follow checks still use the Instagram token.
+
+1. In the Meta app, add the permissions `pages_show_list`, `pages_read_engagement`, `instagram_basic`, `instagram_manage_messages` and `instagram_manage_comments`.
+2. In the Facebook Login settings, add `<MC_ADMIN_URL>/auth/facebook/callback` as a valid OAuth redirect URI. If your app uses Facebook Login for Business and refuses a plain scope, create a configuration with those permissions and set `MC_FB_CONFIG_ID` to its id.
+3. In **Settings**, choose **Connect Facebook Page** under the account, sign in with the Facebook user who manages the Page, and select that Page.
+
+The Page token does not expire. If Meta refuses one message through the Page (code 230 or subcode 2534001), that message goes out with the Instagram token. If Meta rejects the Page token itself (code 190, 10 or 200 to 299), the Page is unlinked and every send uses the Instagram token until you connect the Page again. A timeout is never sent twice.
+
 Then pick a reel, set a keyword and the messages, and publish. Comment the keyword from a second Instagram account to test.
 
 Operator commands (run inside the stack):
@@ -222,5 +232,8 @@ Also check the Graph defaults. The app calls these unless you override them, and
 | `MC_GRAPH_VERSION` | `v27.0` |
 | `MC_IG_OAUTH_URL` | `https://www.instagram.com/oauth/authorize` |
 | `MC_IG_TOKEN_URL` | `https://api.instagram.com/oauth/access_token` |
+| `MC_FB_GRAPH_BASE` | `https://graph.facebook.com` |
+| `MC_FB_OAUTH_URL` | `https://www.facebook.com/<MC_GRAPH_VERSION>/dialog/oauth` |
+| `MC_FB_CONFIG_ID` | unset (the dialog asks for a scope) |
 
 The version `v27.0` is the one the prototype used. If Meta has retired it or your app is pinned to another, set `MC_GRAPH_VERSION` and run `docker compose up -d` again. If connecting an account fails at the authorize page, compare the OAuth URL with the one shown in your app's Instagram Login settings.
