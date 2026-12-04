@@ -12,4 +12,6 @@
 .archify/**/vc-*/
 .archify/**/visual-check*/
 mc.env
+postgres.env
+tunnel.env
 backups/

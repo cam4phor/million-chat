@@ -9,6 +9,8 @@ explainer
 docs
 backups
 mc.env
+postgres.env
+tunnel.env
 .env
 .env.*
 *.md

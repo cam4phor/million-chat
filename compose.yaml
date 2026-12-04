@@ -1,20 +1,30 @@
 # million-chat self-host stack. Guide: docs/docker.md.
 #
-# Secrets live in an env file that is never committed (mc.env by default; set
-# MC_ENV_FILE to use another path). docs/docker.md lists every value.
+# Secrets live in three env files that are never committed, so each service
+# sees only what it needs (requires Docker Compose 2.24 or later, for the
+# `path`/`required` form of env_file). docs/docker.md lists every value.
+#   mc.env        app, migrate: DATABASE_URL and the MC_* settings (MC_ENV_FILE)
+#   postgres.env  postgres, backup: POSTGRES_PASSWORD (MC_POSTGRES_ENV_FILE)
+#   tunnel.env    cloudflared: TUNNEL_TOKEN (MC_TUNNEL_ENV_FILE)
 #
 #   docker compose up -d                          # postgres, migrate, app, cloudflared, backup
 #   docker compose --profile monitoring up -d     # adds prometheus and grafana
 
-x-env-file: &env-file
+x-mc-env: &mc-env
   - path: ${MC_ENV_FILE:-mc.env}
+    required: false
+x-postgres-env: &postgres-env
+  - path: ${MC_POSTGRES_ENV_FILE:-postgres.env}
+    required: false
+x-tunnel-env: &tunnel-env
+  - path: ${MC_TUNNEL_ENV_FILE:-tunnel.env}
     required: false
 
 services:
   postgres:
-    image: postgres:17
+    image: postgres:17.12
     restart: unless-stopped
-    env_file: *env-file # POSTGRES_PASSWORD
+    env_file: *postgres-env # POSTGRES_PASSWORD
     environment:
       POSTGRES_USER: mc
       POSTGRES_DB: mc
@@ -33,7 +43,7 @@ services:
     build: .
     image: mc:local
     command: ["migrate"]
-    env_file: *env-file # DATABASE_URL
+    env_file: *mc-env # DATABASE_URL (and the MC_* settings it shares)
     depends_on:
       postgres:
         condition: service_healthy
@@ -44,7 +54,7 @@ services:
     image: mc:local
     command: ["run"]
     restart: unless-stopped
-    env_file: *env-file
+    env_file: *mc-env
     environment:
       # The public listener (/webhook, /meta/*, /healthz) is on the compose
       # network only: cloudflared reaches it as app:8080, nothing is published.
@@ -77,21 +87,23 @@ services:
   #   2. path ^/meta/.*    -> service http://app:8080
   #   3. path ^/healthz$   -> service http://app:8080   (the outside uptime probe)
   #   4. (catch-all)       -> service http_status:404
-  # Nothing else is exposed: the UI, /api and /metrics stay on the admin listener.
+  # Nothing else is exposed by this tunnel: the UI, /api and /metrics stay on
+  # the admin listener. The one exception is an admin hostname behind
+  # Cloudflare Access that you add yourself (docs/docker.md step 2).
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2025.8.1
     restart: unless-stopped
     command: ["tunnel", "--no-autoupdate", "run"]
-    env_file: *env-file # TUNNEL_TOKEN
+    env_file: *tunnel-env # TUNNEL_TOKEN
     depends_on:
       - app
 
   # A gzipped pg_dump to ./backups at start and then every night at 03:00 UTC;
   # dumps older than 14 days are deleted.
   backup:
-    image: postgres:17
+    image: postgres:17.12
     restart: unless-stopped
-    env_file: *env-file # POSTGRES_PASSWORD
+    env_file: *postgres-env # POSTGRES_PASSWORD
     depends_on:
       postgres:
         condition: service_healthy
@@ -116,7 +128,7 @@ services:
 
   prometheus:
     profiles: ["monitoring"]
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.5.0
     restart: unless-stopped
     volumes:
       - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
@@ -129,7 +141,7 @@ services:
 
   grafana:
     profiles: ["monitoring"]
-    image: grafana/grafana:latest
+    image: grafana/grafana:12.1.1
     restart: unless-stopped
     volumes:
       - grafanadata:/var/lib/grafana
