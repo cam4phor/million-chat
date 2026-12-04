@@ -1,0 +1,20 @@
+{{define "content"}}
+<section class="card">
+  <h1>Your accounts</h1>
+  {{if .Data}}
+  <ul class="accounts">
+    {{range .Data}}
+    <li>
+      {{if .PictureURL}}<img class="avatar" src="{{.PictureURL}}" alt="" width="40" height="40">{{end}}
+      <a href="{{.ReelsURL}}">{{.Username}}</a>
+      {{if ne .Status "active"}}<span class="badge status-{{.Status}}">{{.Status}}</span>{{end}}
+    </li>
+    {{end}}
+  </ul>
+  <p><a class="button secondary" href="/auth/instagram/start">Connect another Instagram account</a></p>
+  {{else}}
+  <p>No Instagram account is connected yet.</p>
+  <p><a class="button" href="/auth/instagram/start">Connect Instagram</a></p>
+  {{end}}
+</section>
+{{end}}

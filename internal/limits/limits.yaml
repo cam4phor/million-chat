@@ -1,0 +1,51 @@
+# Rates and timings (design §9.4). Every key is optional in a file passed via
+# MC_LIMITS_FILE; missing keys keep the values below. Durations are Go
+# duration strings such as 156h or 90s.
+
+private_reply:
+  start_per_hour: 200
+  ramp_per_hour: 50 # added per 24 busy hours
+  ceiling_per_hour: 750 # Meta's hard limit; may not be raised
+  floor_per_hour: 100
+
+send_api:
+  per_second: 100
+
+comment_reply:
+  per_hour: 80
+
+profile_read:
+  per_hour: 200
+
+conv_read:
+  per_second: 2
+
+timings:
+  ramp_hold_after_throttle: 24h
+  window_margin: 23h
+  greeting_deadline: 156h # 6.5 days
+  button_lifetime: 168h
+  public_reply_slot: 60s
+  follow_check_slot: 5s
+  delivery_check_wait: 30s
+  throttle_backoff: 90s
+  throttle_backoff_max: 600s
+  code_368_pause: 24h
+  repeat_comment_resend: 1h
+  retry_backoff: 30s
+  retry_backoff_max: 10m
+  max_retries: 6
+
+# Data retention (design §4.2): how old a row must be before the hourly
+# retention job removes it.
+retention:
+  comment_payload: 72h # 3 days: payload set to NULL
+  comments: 336h # 14 days, only when no run points at the comment
+  runs: 336h # 14 days since created_at, only in an end state; run_steps go too
+  run_events: 336h # 14 days, even when the run is kept
+  dead_letters: 336h
+  contacts: 336h # since last_run_at, only with no runs and no comments left
+  message_dedup: 48h
+  oauth_states: 1h
+  login_failures: 24h
+  sessions_idle: 168h # 7 days since last_seen_at

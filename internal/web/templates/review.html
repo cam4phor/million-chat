@@ -1,0 +1,26 @@
+{{define "content"}}
+{{with .Data}}
+<p class="crumbs"><a href="/workflows/{{.Workflow.ID}}/edit">Edit</a> / Review and publish</p>
+<header class="wf-head">
+  <h1>Review reel <span class="mono">{{.Workflow.MediaID}}</span>
+    <span class="badge status-{{.Workflow.Status}}">{{.Workflow.Status}}</span></h1>
+  <div class="wf-actions">{{template "statusButtons" .Buttons}}</div>
+</header>
+{{if $.Error}}<p class="error" role="alert">{{$.Error}}</p>{{end}}
+{{if .Errors}}<p class="error">{{.Errors}} thing{{if ne .Errors 1}}s{{end}} to fix before you can publish. <a href="/workflows/{{.Workflow.ID}}/edit">Go back to the editor</a>.</p>
+{{else}}<p>Everything looks good. Publishing makes this draft live.</p>{{end}}
+<ol class="review card">
+  {{range .Rows}}
+  <li class="{{if .Problems}}has-problem{{end}}">
+    <strong>{{.Label}}</strong>
+    {{if .Summary}}<span class="summary">{{.Summary}}</span>{{end}}
+    {{range .Problems}}<p class="problem" role="alert">{{.}}</p>{{end}}
+  </li>
+  {{end}}
+</ol>
+<form method="post" action="/workflows/{{.Workflow.ID}}/publish">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <button type="submit" id="publish"{{if .Errors}} disabled{{end}}>Publish</button>
+</form>
+{{end}}
+{{end}}
