@@ -1,0 +1,28 @@
+package engine
+
+import "time"
+
+// Rates and timings from design §3.2 and §8.6.
+const (
+	PrivateReplyStartPerHour = 200
+	PrivateReplyRampPerHour  = 50 // added per 24 busy hours
+	PrivateReplyCeilingHour  = 750
+	PrivateReplyFloorHour    = 100
+	SendAPIPerSecond         = 100
+	CommentReplyPerHour      = 80
+	ProfileReadPerHour       = 200
+	ConvReadPerSecond        = 2
+
+	WindowMargin        = 23 * time.Hour
+	GreetingDeadline    = 156 * time.Hour // 6.5 days
+	ButtonLifetime      = 7 * 24 * time.Hour
+	PublicReplySlot     = 60 * time.Second
+	FollowCheckSlot     = 5 * time.Second
+	DeliveryCheckWait   = 30 * time.Second
+	StuckAfter          = 2 * time.Minute // Dispatched/Calling
+	ThrottleBackoff     = 90 * time.Second
+	ThrottleBackoffMax  = 600 * time.Second
+	Code368Pause        = 24 * time.Hour
+	RepeatCommentResend = time.Hour
+	MetaCallDeadline    = 30 * time.Second
+)

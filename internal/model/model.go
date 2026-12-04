@@ -44,8 +44,8 @@ const (
 // StepSpec is one entry of runs.steps. Kind is "public_reply", "greeting",
 // "follow_gate" or "link".
 type StepSpec struct {
-	Kind   string
-	Config json.RawMessage
+	Kind   string          `json:"kind"`
+	Config json.RawMessage `json:"config"`
 }
 
 // Outcome is the result of a step call. Kind is one of: Next Done Skip Throttle
