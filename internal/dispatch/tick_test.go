@@ -151,21 +151,73 @@ func TestTick_IdleBucketReleasesOne(t *testing.T) {
 		WHERE ig_account_id = $1 AND limit_kind = 'private_reply'`, acct).Scan(&next, &released); err != nil {
 		t.Fatal(err)
 	}
-	if want := now.Add(18 * time.Second); !next.Equal(want) || released != 1 {
+	// R29: the clamp is one tick (1 s), so the slot after now − 1 s is 17 s ahead.
+	if want := now.Add(17 * time.Second); !next.Equal(want) || released != 1 {
 		t.Fatalf("next_slot = %v, hour_released = %d; want %v, 1", next, released, want)
 	}
 
-	// The next slot is 18 s away: nothing more until then.
-	w.Clock.Advance(17 * time.Second)
+	// The next slot is 17 s away: nothing more until then.
+	w.Clock.Advance(16 * time.Second)
 	tick(t, w)
 	if got := dispatched(t, w, acct); len(got) != 1 {
-		t.Fatalf("after 17 s: dispatched %d, want 1", len(got))
+		t.Fatalf("after 16 s: dispatched %d, want 1", len(got))
 	}
 	w.Clock.Advance(time.Second)
 	tick(t, w)
 	if got := dispatched(t, w, acct); len(got) != 2 {
-		t.Fatalf("after 18 s: dispatched %d, want 2", len(got))
+		t.Fatalf("after 17 s: dispatched %d, want 2", len(got))
 	}
+}
+
+// queueLinks inserts n Queued link steps on send_api (window open) for acct.
+func queueLinks(t *testing.T, w *scenario.World, acct, wf int64, n int) {
+	t.Helper()
+	now := w.Clock.Now()
+	if _, err := w.Pool.Exec(w.Ctx, `
+		WITH c AS (INSERT INTO contacts (ig_account_id, ig_user_id, window_until)
+		           SELECT $1, 'l' || g, $4 FROM generate_series(1, $3::int) g RETURNING id)
+		INSERT INTO runs (workflow_id, steps, ig_account_id, contact_id, origin, state, step, limit_kind, created_at, due_at)
+		SELECT $2, w.live_steps, $1, c.id, 'comment', 'Queued', 'link', 'send_api', $5, $5
+		FROM c, workflows w WHERE w.id = $2`, acct, wf, n, now.Add(engine.WindowMargin), now.Add(-time.Minute)); err != nil {
+		t.Fatalf("queueLinks: %v", err)
+	}
+}
+
+// TestTick_FastBucket (R29): an idle send_api bucket (100/s) releases about
+// one second of runs per tick, bounded by the share.
+func TestTick_FastBucket(t *testing.T) {
+	t.Run("about 100 a second", func(t *testing.T) {
+		w, acct, wf := setup(t)
+		if _, err := w.Pool.Exec(w.Ctx, `UPDATE rate_buckets SET next_slot = $2 WHERE ig_account_id = $1`,
+			acct, w.Clock.Now().Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		queueLinks(t, w, acct, wf, 300)
+		tick(t, w)
+		// Slots every 10 ms in [now − 1 s, now]: 101.
+		if got := dispatched(t, w, acct); len(got) != 101 {
+			t.Fatalf("first tick: dispatched %d, want 101", len(got))
+		}
+		if _, err := w.Pool.Exec(w.Ctx, `UPDATE runs SET state = 'Done' WHERE state = 'Dispatched'`); err != nil {
+			t.Fatal(err)
+		}
+		w.Clock.Advance(time.Second)
+		tick(t, w)
+		if got := dispatched(t, w, acct); len(got) != 100 {
+			t.Fatalf("next second: dispatched %d, want 100", len(got))
+		}
+	})
+	t.Run("bounded by the share", func(t *testing.T) {
+		w, acct, wf := setup(t)
+		queueLinks(t, w, acct, wf, 300)
+		w.Clock.Advance(time.Second) // next_slot = now − 1 s
+		if err := dispatch.Tick(w.Ctx, w.Pool, w.Clock, w.River, 50); err != nil {
+			t.Fatal(err)
+		}
+		if got := dispatched(t, w, acct); len(got) != 50 {
+			t.Fatalf("dispatched %d, want 50 (share of 50 step workers)", len(got))
+		}
+	})
 }
 
 func TestTick_Isolation(t *testing.T) {
@@ -351,9 +403,20 @@ func TestRamp(t *testing.T) {
 	t.Run("never below 100/h", func(t *testing.T) {
 		w, acct, _ := setup(t)
 		throttle(t, w, acct) // 200 → 100
+		w.Clock.Advance(engine.ThrottleBackoff)
 		throttle(t, w, acct) // 100 → 50, floor 100
-		if b := readBucket(t, w, acct); b.rate != engine.PrivateReplyFloorHour {
-			t.Fatalf("rate = %v, want 100", b.rate)
+		if b := readBucket(t, w, acct); b.rate != engine.PrivateReplyFloorHour || b.backoff != 2 {
+			t.Fatalf("%+v, want 100/h, backoff 2", b)
+		}
+	})
+	// R30: calls already in flight that return a throttle after the first one
+	// do not cut the ramp again.
+	t.Run("two throttles in the same second cut once", func(t *testing.T) {
+		w, acct, _ := setup(t)
+		throttle(t, w, acct)
+		throttle(t, w, acct)
+		if b := readBucket(t, w, acct); b.rate != 100 || b.backoff != 1 {
+			t.Fatalf("%+v, want 100/h, backoff 1", b)
 		}
 	})
 	t.Run("no climb while the rate is held", func(t *testing.T) {

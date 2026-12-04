@@ -66,13 +66,13 @@ func release(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, riv *rive
 }
 
 // slots returns where this tick's releases start and how many slots, at
-// most limit, fall at or before now. Unused time is never saved up (§8.6,
-// R28a): a next_slot an interval or more behind now restarts at now, so an
-// idle bucket releases one run in its first tick.
+// most limit, fall at or before now. Unused time is never saved up beyond one
+// tick (design §8.6, R29): start = max(next_slot, now − 1 s), so an idle
+// 200/h bucket releases one run and an idle 100/s bucket about 100.
 func slots(nextSlot, now time.Time, interval time.Duration, limit int) (time.Time, int) {
 	start := nextSlot
-	if !start.After(now.Add(-interval)) {
-		start = now
+	if floor := now.Add(-TickLength); start.Before(floor) {
+		start = floor
 	}
 	n := 0
 	for s := start; n < limit && !s.After(now); s = s.Add(interval) {
@@ -89,6 +89,10 @@ type candidate struct {
 }
 
 const candidateBatch = 100
+
+// TickLength is how often the dispatcher ticks; it is also the most unused
+// time a bucket may save up (R29).
+const TickLength = time.Second
 
 // releaseRuns sets up to n of the bucket's due Queued runs Dispatched, in
 // created_at order, and inserts their step jobs in tx. It skips runs other
