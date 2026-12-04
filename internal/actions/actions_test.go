@@ -70,6 +70,14 @@ func TestGreetingErrors(t *testing.T) {
 	if out := a.Run(context.Background(), run(model.LimitPrivateReply), cfg(greetingCfg)); out.Kind != "Throttle" {
 		t.Fatalf("private reply throttle: %+v", out)
 	}
+	f.Script(metafake.KindPrivateReply, person, &meta.GraphError{})
+	if out := a.Run(context.Background(), run(model.LimitPrivateReply), cfg(greetingCfg)); out.Kind != "Retry" {
+		t.Fatalf("private reply timeout should Retry: %+v", out)
+	}
+	f.Script(metafake.KindPrivateReply, person, &meta.GraphError{HTTPStatus: 500, Code: 1})
+	if out := a.Run(context.Background(), run(model.LimitPrivateReply), cfg(greetingCfg)); out.Kind != "Retry" {
+		t.Fatalf("private reply code 1 should Retry: %+v", out)
+	}
 	f.Script(metafake.KindSendDM, person, &meta.GraphError{})
 	r := run(model.LimitSendAPI)
 	if out := a.Run(context.Background(), r, cfg(greetingCfg)); out.Kind != "Check" {
@@ -156,6 +164,15 @@ func TestDeliveryCheck(t *testing.T) {
 	f.Script(metafake.KindRecentOutgoing, person, &meta.GraphError{})
 	if out := a.Run(context.Background(), r, cfg(greetingCfg)); out.Kind != "Retry" {
 		t.Fatalf("read error: %+v", out)
+	}
+	calls := f.Calls()
+	if calls[0].Since != *r.CallStartedAt {
+		t.Fatalf("since %v, want %v", calls[0].Since, *r.CallStartedAt)
+	}
+	r.CallStartedAt = nil
+	n := len(f.Calls())
+	if out := a.Run(context.Background(), r, cfg(greetingCfg)); out.Kind != "Fail" || len(f.Calls()) != n {
+		t.Fatalf("nil CallStartedAt: %+v", out)
 	}
 	if a.Kind() != "delivery_check" || a.Limit() != model.LimitConvRead || a.WaitsForTap() {
 		t.Fatal("kind/limit/waits")

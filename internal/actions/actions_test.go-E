@@ -28,7 +28,7 @@ func run(limit model.LimitKind) *model.Run {
 func setup(step model.Step) (*metafake.Fake, actions.Action) {
 	f := metafake.New()
 	f.Commenter("c-1", person)
-	return f, actions.New(f).ForStep(model.StepSpecFor(step))
+	return f, actions.New(f).ForStep((step))
 }
 
 func cfg(s string) json.RawMessage { return json.RawMessage(s) }
@@ -164,14 +164,14 @@ func TestDeliveryCheck(t *testing.T) {
 
 func TestValidate(t *testing.T) {
 	s := actions.New(metafake.New())
-	link := s.ForStep(model.StepSpecFor(model.StepLink))
+	link := s.ForStep((model.StepLink))
 	if link.Validate(cfg(`{"text":"x","url":""}`)) == nil {
 		t.Fatal("empty url accepted")
 	}
 	if err := link.Validate(cfg(`{"text":"x","url":"https://a.test"}`)); err != nil {
 		t.Fatal(err)
 	}
-	g := s.ForStep(model.StepSpecFor(model.StepGreeting))
+	g := s.ForStep((model.StepGreeting))
 	long := `{"text":"` + strings.Repeat("a", 1001) + `","button_title":"b"}`
 	if g.Validate(cfg(long)) == nil {
 		t.Fatal("long greeting accepted")

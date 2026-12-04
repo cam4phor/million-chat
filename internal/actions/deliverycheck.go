@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"time"
 
 	"github.com/million-chat/mc/internal/model"
 )
@@ -18,11 +17,10 @@ func (d deliveryCheck) Run(ctx context.Context, r *model.Run, cfg json.RawMessag
 	if decode(cfg, &c) != nil {
 		return failBadConfig()
 	}
-	var since time.Time
-	if r.CallStartedAt != nil {
-		since = *r.CallStartedAt
+	if r.CallStartedAt == nil {
+		return failBadConfig() // without a start time, older identical messages would count as delivered
 	}
-	texts, err := d.m.RecentOutgoing(ctx, r.IGAccountID, r.ContactIGUserID, since)
+	texts, err := d.m.RecentOutgoing(ctx, r.IGAccountID, r.ContactIGUserID, *r.CallStartedAt)
 	if err != nil {
 		return d.classify(r, false, err)
 	}

@@ -34,6 +34,7 @@ type Call struct {
 	CommentID string
 	Text      string
 	Buttons   []meta.Button
+	Since     time.Time // RecentOutgoing only
 }
 
 type key struct {
@@ -166,10 +167,10 @@ func (f *Fake) FollowCheck(_ context.Context, acct int64, igUserID string) (bool
 	return v || !ok, nil
 }
 
-func (f *Fake) RecentOutgoing(_ context.Context, acct int64, igUserID string, _ time.Time) ([]string, error) {
+func (f *Fake) RecentOutgoing(_ context.Context, acct int64, igUserID string, since time.Time) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.record(Call{Kind: KindRecentOutgoing, Acct: acct, IGUserID: igUserID}); err != nil {
+	if err := f.record(Call{Kind: KindRecentOutgoing, Acct: acct, IGUserID: igUserID, Since: since}); err != nil {
 		return nil, err
 	}
 	return slices.Clone(f.delivered[igUserID]), nil
