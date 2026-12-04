@@ -232,7 +232,8 @@ func TestTokenNeverInError(t *testing.T) {
 	})
 	c := newClient(srv, NopObserver{}, 0)
 	_, err := c.SendDM(context.Background(), 1, "U1", meta.Message{Text: "x"})
-	if err == nil || strings.Contains(err.Error(), testToken) {
+	var ge *meta.GraphError
+	if !errors.As(err, &ge) || strings.Contains(ge.Message, testToken) || strings.Contains(err.Error(), testToken) {
 		t.Fatalf("err = %v", err)
 	}
 	srv2, _ := newServer(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -263,4 +264,27 @@ type failSrc struct{}
 
 func (failSrc) Token(context.Context, int64) (string, string, error) {
 	return "", "", errors.New("no token")
+}
+
+func TestErrors_CutOffBody(t *testing.T) {
+	for _, status := range []int{503, 400} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			srv, _ := newServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "500")
+				w.WriteHeader(status)
+				w.Write([]byte(`{"error":`))
+				w.(http.Flusher).Flush()
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err == nil {
+					conn.Close()
+				}
+			})
+			c := newClient(srv, NopObserver{}, 0)
+			_, err := c.SendDM(context.Background(), 1, "U1", meta.Message{Text: "x"})
+			var ge *meta.GraphError
+			if !errors.As(err, &ge) || *ge != (meta.GraphError{HTTPStatus: status}) {
+				t.Fatalf("err = %#v", err)
+			}
+		})
+	}
 }

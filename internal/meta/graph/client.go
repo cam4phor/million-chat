@@ -102,8 +102,12 @@ func (c *Client) post(ctx context.Context, kind string, acct int64, path func(ig
 	usage := appUsage(resp.Header.Get("X-App-Usage"))
 	raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if rerr != nil {
-		// The status arrived but the body did not: the result is unknown.
 		c.obs.Call(kind, resp.StatusCode, 0, usage)
+		if resp.StatusCode/100 != 2 {
+			// A cut-off error body: the status is still real evidence.
+			return nil, &meta.GraphError{HTTPStatus: resp.StatusCode}
+		}
+		// A 2xx whose body did not arrive: the result is unknown.
 		return nil, &meta.GraphError{}
 	}
 	if resp.StatusCode/100 == 2 {
@@ -121,7 +125,10 @@ func (c *Client) post(ctx context.Context, kind string, acct int64, path func(ig
 	if json.Unmarshal(raw, &eb) == nil {
 		ge.Code, ge.Subcode = eb.Error.Code, eb.Error.Subcode
 		// A body can echo the request, so the token never rides into an error.
-		ge.Message = strings.ReplaceAll(eb.Error.Message, token, "[redacted]")
+		ge.Message = eb.Error.Message
+		if token != "" {
+			ge.Message = strings.ReplaceAll(ge.Message, token, "[redacted]")
+		}
 	}
 	c.obs.Call(kind, ge.HTTPStatus, ge.Code, usage)
 	return nil, ge
