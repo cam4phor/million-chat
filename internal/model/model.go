@@ -92,7 +92,10 @@ type Run struct {
 	ButtonSentAt   *time.Time
 	ExpiredBy      string // "", "deadline", "unpublish"
 
-	// Loaded by T4a, not columns of runs (R23).
-	ContactIGUserID string
-	CommentedAt     *time.Time
+	// Loaded by T4a, not columns of runs (R23, R27). GreetingSentFrom is
+	// the earliest time an uncertain greeting can have been sent: the done_at
+	// of the latest uncertain greeting row minus the Meta call deadline.
+	ContactIGUserID  string
+	CommentedAt      *time.Time
+	GreetingSentFrom *time.Time
 }

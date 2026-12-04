@@ -154,6 +154,8 @@ func TestLink(t *testing.T) {
 func TestDeliveryCheck(t *testing.T) {
 	f, a := setup(model.StepDeliveryCheck)
 	r := run(model.LimitConvRead)
+	from := time.Unix(900, 0)
+	r.GreetingSentFrom = &from
 	if out := a.Run(context.Background(), r, cfg(greetingCfg)); out.Kind != "ResendGreeting" {
 		t.Fatalf("not found: %+v", out)
 	}
@@ -166,13 +168,13 @@ func TestDeliveryCheck(t *testing.T) {
 		t.Fatalf("read error: %+v", out)
 	}
 	calls := f.Calls()
-	if calls[0].Since != *r.CallStartedAt {
-		t.Fatalf("since %v, want %v", calls[0].Since, *r.CallStartedAt)
+	if calls[0].Since != from {
+		t.Fatalf("since %v, want GreetingSentFrom %v", calls[0].Since, from)
 	}
-	r.CallStartedAt = nil
+	r.GreetingSentFrom = nil
 	n := len(f.Calls())
 	if out := a.Run(context.Background(), r, cfg(greetingCfg)); out.Kind != "Fail" || len(f.Calls()) != n {
-		t.Fatalf("nil CallStartedAt: %+v", out)
+		t.Fatalf("nil GreetingSentFrom: %+v", out)
 	}
 	if a.Kind() != "delivery_check" || a.Limit() != model.LimitConvRead || a.WaitsForTap() {
 		t.Fatal("kind/limit/waits")

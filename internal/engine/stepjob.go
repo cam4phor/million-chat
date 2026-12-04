@@ -133,15 +133,12 @@ func AddStepWorkers(workers *river.Workers, pool *pgxpool.Pool, clk clock.Clock,
 // fails, Begin applies its effect and returns nil: contact gone → Expired;
 // deadline passed → the step's rule; workflow paused → enqueue (Held);
 // unpublished → Expired; paused bucket → Queued, place kept.
-//
-// A delivery check keeps the greeting's call_started_at: it reads the
-// conversation since the greeting call started.
 func Begin(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, args StepArgs) (*Call, error) {
 	var call *Call
 	err := store.InTx(ctx, pool, func(tx pgx.Tx) error {
 		call = nil
 		now := clk.Now()
-		r, err := lockRun(ctx, tx, `id = $1`, args.RunID)
+		r, err := LockRun(ctx, tx, `id = $1`, args.RunID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			slog.Info("step: run gone", "run", args.RunID)
 			return nil
@@ -189,9 +186,12 @@ func Begin(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, args StepAr
 			return setState(ctx, tx, r, model.StateQueued)
 		}
 
-		if r.Step != model.StepDeliveryCheck || r.CallStartedAt == nil {
-			r.CallStartedAt = &now
+		if r.Step == model.StepDeliveryCheck {
+			if r.GreetingSentFrom, err = greetingSentFrom(ctx, tx, r.ID); err != nil {
+				return err
+			}
 		}
+		r.CallStartedAt = &now
 		if _, err := tx.Exec(ctx, `UPDATE runs SET state = 'Calling', call_started_at = $2 WHERE id = $1`,
 			r.ID, r.CallStartedAt); err != nil {
 			return fmt.Errorf("step: run %d calling: %w", r.ID, err)
@@ -208,7 +208,7 @@ func Begin(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, args StepAr
 // sweeper has already moved the run, and nothing changes.
 func Finish(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, c *Call, o model.Outcome) error {
 	return store.InTx(ctx, pool, func(tx pgx.Tx) error {
-		r, err := lockRun(ctx, tx, `id = $1 AND state = 'Calling' AND attempt = $2`, c.Run.ID, c.Run.Attempt)
+		r, err := LockRun(ctx, tx, `id = $1 AND state = 'Calling' AND attempt = $2`, c.Run.ID, c.Run.Attempt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			slog.Info("step: late result ignored", "run", c.Run.ID, "attempt", c.Run.Attempt, "outcome", o.Kind)
 			return nil
@@ -216,7 +216,7 @@ func Finish(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, c *Call, o
 		if err != nil {
 			return err
 		}
-		r.ContactIGUserID, r.CommentedAt = c.Run.ContactIGUserID, c.Run.CommentedAt
+		r.ContactIGUserID, r.CommentedAt, r.GreetingSentFrom = c.Run.ContactIGUserID, c.Run.CommentedAt, c.Run.GreetingSentFrom
 		return Apply(ctx, tx, clk, r, o)
 	})
 }
@@ -256,6 +256,22 @@ func commentedAt(ctx context.Context, tx pgx.Tx, r *model.Run) (*time.Time, erro
 	return &at, nil
 }
 
+// greetingSentFrom is the done_at of the run's latest uncertain greeting row
+// minus the Meta call deadline (R27): the call started no earlier. nil
+// without such a row.
+func greetingSentFrom(ctx context.Context, tx pgx.Tx, runID int64) (*time.Time, error) {
+	var done *time.Time
+	if err := tx.QueryRow(ctx, `SELECT max(done_at) FROM run_steps
+		WHERE run_id = $1 AND step = 'greeting' AND state = 'uncertain'`, runID).Scan(&done); err != nil {
+		return nil, fmt.Errorf("step: greeting row of run %d: %w", runID, err)
+	}
+	if done == nil {
+		return nil, nil
+	}
+	from := done.Add(-MetaCallDeadline)
+	return &from, nil
+}
+
 // configFor returns the config of the spec a step comes from: the greeting's
 // for the delivery check, follow_gate's for the follow check and ask.
 func configFor(specs []model.StepSpec, step model.Step) json.RawMessage {
@@ -277,8 +293,9 @@ func configFor(specs []model.StepSpec, step model.Step) json.RawMessage {
 const runColumns = `id, workflow_id, comment_id, steps, ig_account_id, contact_id, origin, state, step, attempt,
 	greeting_resent, limit_kind, created_at, due_at, call_started_at, button_sent_at, expired_by`
 
-// lockRun selects one run FOR UPDATE.
-func lockRun(ctx context.Context, tx pgx.Tx, where string, args ...any) (*model.Run, error) {
+// LockRun selects one run FOR UPDATE; where is a condition on runs with
+// placeholders filled by args. pgx.ErrNoRows if none matches.
+func LockRun(ctx context.Context, tx pgx.Tx, where string, args ...any) (*model.Run, error) {
 	var r model.Run
 	err := tx.QueryRow(ctx, `SELECT `+runColumns+` FROM runs WHERE `+where+` FOR UPDATE`, args...).Scan(
 		&r.ID, &r.WorkflowID, &r.CommentID, &r.Steps, &r.IGAccountID, &r.ContactID, &r.Origin,

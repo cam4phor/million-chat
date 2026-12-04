@@ -117,23 +117,8 @@ func (w *RouteWorker) routeComment(ctx context.Context, tx pgx.Tx, a ingest.Rout
 	return w.repeat(ctx, tx, now, a.CommentID, run)
 }
 
-const runCols = `id, workflow_id, comment_id, steps, ig_account_id, contact_id, origin, state, step, attempt,
-	greeting_resent, limit_kind, created_at, due_at, call_started_at, button_sent_at, expired_by`
-
 func lockRun(ctx context.Context, tx pgx.Tx, wfID, contactID int64) (*model.Run, error) {
-	return lockRunWhere(ctx, tx, `workflow_id = $1 AND contact_id = $2`, wfID, contactID)
-}
-
-// lockRunWhere selects one run FOR UPDATE.
-func lockRunWhere(ctx context.Context, tx pgx.Tx, where string, args ...any) (*model.Run, error) {
-	var r model.Run
-	err := tx.QueryRow(ctx, `SELECT `+runCols+` FROM runs WHERE `+where+` FOR UPDATE`, args...).Scan(&r.ID, &r.WorkflowID, &r.CommentID, &r.Steps, &r.IGAccountID, &r.ContactID, &r.Origin,
-		&r.State, &r.Step, &r.Attempt, &r.GreetingResent, &r.LimitKind, &r.CreatedAt, &r.DueAt,
-		&r.CallStartedAt, &r.ButtonSentAt, &r.ExpiredBy)
-	if err != nil {
-		return nil, err
-	}
-	return &r, nil
+	return engine.LockRun(ctx, tx, `workflow_id = $1 AND contact_id = $2`, wfID, contactID)
 }
 
 // newRun copies the workflow's live steps into a new run and enters the first
@@ -303,7 +288,7 @@ func (w *RouteWorker) routeTap(ctx context.Context, tx pgx.Tx, ev event, payload
 		slog.Info("route: malformed tap payload", "payload", payload)
 		return nil
 	}
-	r, err := lockRunWhere(ctx, tx, `id = $1`, runID)
+	r, err := engine.LockRun(ctx, tx, `id = $1`, runID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		slog.Info("route: tap for a missing run", "run", runID)
 		return nil

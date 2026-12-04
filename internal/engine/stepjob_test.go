@@ -96,12 +96,11 @@ func TestTapVsLateFinish_Race(t *testing.T) {
 		errs := make(chan error, 2)
 		wg.Go(func() { // A: the tap, as the router does it
 			errs <- store.InTx(context.Background(), f.pool, func(tx pgx.Tx) error {
-				r := f.run
-				if err := tx.QueryRow(context.Background(), `SELECT state, step, attempt FROM runs WHERE id=$1 FOR UPDATE`,
-					r.ID).Scan(&r.State, &r.Step, &r.Attempt); err != nil {
+				r, err := engine.LockRun(context.Background(), tx, `id = $1`, f.run.ID)
+				if err != nil {
 					return err
 				}
-				_, err := engine.Advance(context.Background(), tx, f.clk, &r, engine.Event{Kind: "tap", Step: model.StepGreeting})
+				_, err = engine.Advance(context.Background(), tx, f.clk, r, engine.Event{Kind: "tap", Step: model.StepGreeting})
 				return err
 			})
 		})
@@ -141,6 +140,30 @@ func TestBegin_ProceedsToCalling(t *testing.T) {
 	if c.Run.ContactIGUserID != "u" || c.Run.CommentedAt == nil || !c.Run.CommentedAt.Equal(t0) ||
 		string(c.Config) != `{"text": "hi"}` || c.Run.State != model.StateCalling {
 		t.Fatalf("call = %+v config %s", c.Run, c.Config)
+	}
+}
+
+// R27: the delivery check sets its own call_started_at; the conversation is
+// read from the uncertain greeting's done_at minus the Meta call deadline.
+func TestBegin_DeliveryCheck(t *testing.T) {
+	open := t0.Add(time.Hour)
+	f := newFixture(t, "active", &open, defaultSteps)
+	f.callable(t, model.StepDeliveryCheck, model.LimitConvRead)
+	greetingDone := t0.Add(-40 * time.Second)
+	if _, err := f.pool.Exec(context.Background(), `INSERT INTO run_steps (run_id, step, attempt, state, done_at)
+		VALUES ($1, 'greeting', 1, 'uncertain', $2)`, f.run.ID, greetingDone); err != nil {
+		t.Fatal(err)
+	}
+	c := f.begin(t)
+	if c == nil {
+		t.Fatal("Begin returned nil")
+	}
+	if got := f.load(t); got.CallStartedAt == nil || !got.CallStartedAt.Equal(t0) {
+		t.Fatalf("call_started_at = %v, want %v", got.CallStartedAt, t0)
+	}
+	want := greetingDone.Add(-engine.MetaCallDeadline)
+	if c.Run.GreetingSentFrom == nil || !c.Run.GreetingSentFrom.Equal(want) {
+		t.Fatalf("GreetingSentFrom = %v, want %v", c.Run.GreetingSentFrom, want)
 	}
 }
 
@@ -397,8 +420,8 @@ func TestFinish_Outcomes(t *testing.T) {
 		f.finish(t, c, model.Outcome{Kind: "Check", Code: 1})
 		got := f.load(t)
 		if got.State != model.StateQueued || got.Step != model.StepDeliveryCheck || got.LimitKind != model.LimitConvRead ||
-			got.Attempt != 1 || !got.DueAt.Equal(now.Add(engine.DeliveryCheckWait)) || got.CallStartedAt == nil || !got.CallStartedAt.Equal(t0) {
-			t.Fatalf("run = %+v, want delivery_check due in 30 s, greeting call start kept", got)
+			got.Attempt != 1 || !got.DueAt.Equal(now.Add(engine.DeliveryCheckWait)) {
+			t.Fatalf("run = %+v, want delivery_check due in 30 s", got)
 		}
 		if st, _ := f.ledgerRow(t, model.StepGreeting, 1); st != "uncertain" {
 			t.Fatalf("ledger = %q", st)
