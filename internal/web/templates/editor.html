@@ -1,0 +1,79 @@
+{{define "content"}}
+{{with .Data}}
+<p class="crumbs"><a href="/accounts/{{.Workflow.AccountID}}/reels">Reels</a> / Workflow</p>
+<header class="wf-head">
+  <h1>Reel <span class="mono">{{.Workflow.MediaID}}</span>
+    <span class="badge status-{{.Workflow.Status}}">{{.Workflow.Status}}</span></h1>
+  <div class="wf-actions">
+    <a class="button secondary" href="/workflows/{{.Workflow.ID}}/review">Review and publish</a>
+    {{template "statusButtons" .Buttons}}
+  </div>
+</header>
+{{if $.Error}}<p class="error" role="alert">{{$.Error}}</p>{{end}}
+<p class="hint">Saving changes the draft only. The live version changes when you publish.</p>
+<div class="editor-layout">
+<form method="post" action="/workflows/{{.Workflow.ID}}/edit" id="editor" class="card">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <fieldset>
+    <legend>Trigger</legend>
+    <label>Keywords, separated by commas
+      <input type="text" name="keywords" value="{{.Keywords}}" autocomplete="off">
+    </label>
+    <p class="hint">Leave empty to react to any comment on this reel.</p>
+  </fieldset>
+  <fieldset>
+    <legend>DM keyword</legend>
+    <label>One word that someone can send you in a DM to get this reel's link
+      <input type="text" name="dm_keyword" value="{{.DMKeyword}}" autocomplete="off">
+    </label>
+    {{if .Shared}}
+    <p class="hint warn">Also used by:
+      {{range $i, $r := .Shared}}{{if $i}}, {{end}}<a href="/workflows/{{$r.WorkflowID}}/edit">reel {{$r.MediaID}}</a>{{end}}.
+      A DM of this word will ask the person which reel they mean.</p>
+    {{end}}
+  </fieldset>
+  {{range .Slots}}
+  <fieldset class="slot" data-slot="{{.N}}">
+    <legend>Action {{.N}}</legend>
+    <label>Type
+      <select name="step{{.N}}_kind" data-kind>
+        <option value=""{{if eq .Kind ""}} selected{{end}}>None</option>
+        {{$k := .Kind}}{{range $.Data.Kinds}}<option value="{{.Value}}"{{if eq .Value $k}} selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+    </label>
+    <div class="field" data-for="public_reply greeting link">
+      <label>Message text <textarea name="step{{.N}}_text" rows="3" data-field="text">{{.Text}}</textarea></label>
+    </div>
+    <div class="field" data-for="greeting">
+      <label>Button title <input type="text" name="step{{.N}}_button_title" value="{{.ButtonTitle}}" data-field="button_title"></label>
+    </div>
+    <div class="field" data-for="follow_gate">
+      <label>Ask text (asks them to follow you) <textarea name="step{{.N}}_ask_text" rows="3" data-field="ask_text">{{.AskText}}</textarea></label>
+      <label>Done button title <input type="text" name="step{{.N}}_done_title" value="{{.DoneTitle}}" data-field="done_title"></label>
+    </div>
+    <div class="field" data-for="link">
+      <label>Link address <input type="text" name="step{{.N}}_url" value="{{.URL}}" data-field="url" placeholder="https://"></label>
+    </div>
+  </fieldset>
+  {{end}}
+  <p class="hint">Actions run in this order: public reply, greeting, follow gate, link.</p>
+  <button type="submit">Save draft</button>
+</form>
+
+<aside class="phone-wrap" aria-label="Preview of the conversation">
+  <div class="phone" id="preview">
+    <div class="bubble comment">{{if .Keywords}}{{.Keywords}}{{else}}any comment{{end}}</div>
+    {{range .Slots}}{{if .Kind}}
+    <div class="bubble {{if eq .Kind "public_reply"}}reply{{else}}dm{{end}}">
+      {{if eq .Kind "follow_gate"}}{{.AskText}}{{else}}{{.Text}}{{end}}
+      {{if eq .Kind "greeting"}}<span class="pbtn">{{.ButtonTitle}}</span>{{end}}
+      {{if eq .Kind "follow_gate"}}<span class="pbtn">{{.DoneTitle}}</span>{{end}}
+      {{if eq .Kind "link"}}<span class="plink">{{.URL}}</span>{{end}}
+    </div>
+    {{end}}{{end}}
+  </div>
+  <p class="hint">Shows your draft. It updates as you type.</p>
+</aside>
+</div>
+{{end}}
+{{end}}

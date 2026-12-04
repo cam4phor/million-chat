@@ -90,7 +90,7 @@ func AdminHandler(d Deps) http.Handler {
 	mux.Handle("POST /api/accounts/{id}/disconnect", s.api(http.HandlerFunc(s.disconnect)))
 	s.registerAPI(mux)
 
-	mux.Handle("GET /{$}", s.page(http.HandlerFunc(s.home)))
+	s.registerPages(mux)
 
 	// Fallbacks: an unknown path still needs a session (and a CSRF token on
 	// writes) before it learns it is unknown.
@@ -105,7 +105,7 @@ func AdminHandler(d Deps) http.Handler {
 func secureHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' https: data:; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		h.ServeHTTP(w, r)
@@ -179,10 +179,4 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // writeError writes the API's error shape: {"error": "<plain words>"}.
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
-}
-
-// home is the signed-in start page; Task 10 replaces it with the account picker.
-func (s *server) home(w http.ResponseWriter, r *http.Request) {
-	sess, _ := FromContext(r.Context())
-	s.render(w, http.StatusOK, "home", pageData{Title: "Home", CSRF: sess.CSRF, SignedIn: true})
 }

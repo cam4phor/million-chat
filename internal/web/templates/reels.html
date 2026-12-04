@@ -1,0 +1,32 @@
+{{define "content"}}
+<p class="crumbs"><a href="/">Accounts</a> / Reels</p>
+<h1>Pick a reel</h1>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{with .Data}}
+<ul class="reel-grid">
+  {{range .Cards}}
+  <li class="reel-card">
+    {{if .Thumb}}<img class="thumb" src="{{.Thumb}}" alt="" loading="lazy">{{else}}<div class="thumb empty"></div>{{end}}
+    <div class="meta">
+      <span class="date">{{.Date}}</span>
+      <span class="idsuffix" title="Reel id ending">…{{.Suffix}}</span>
+    </div>
+    <p class="caption">{{.Excerpt}}</p>
+    {{if .WorkflowID}}
+    <p><span class="badge status-{{.Status}}">{{.Status}}</span>
+       <a href="/workflows/{{.WorkflowID}}/edit">Edit workflow</a></p>
+    {{else}}
+    <form method="post" action="/accounts/{{$.Data.AccountID}}/workflows">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <input type="hidden" name="media_id" value="{{.ID}}">
+      <button type="submit">Set up</button>
+    </form>
+    {{end}}
+  </li>
+  {{else}}
+  <li class="empty-note">No reels found on this account.</li>
+  {{end}}
+</ul>
+{{if .Next}}<p><a class="button secondary" href="/accounts/{{.AccountID}}/reels?after={{.Next}}">Older reels</a></p>{{end}}
+{{end}}
+{{end}}

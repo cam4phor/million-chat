@@ -1,3 +1,8 @@
+{{define "statusButtons"}}{{$b := .}}
+{{if .Pause}}<form method="post" action="/workflows/{{.WorkflowID}}/pause" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="secondary">Pause</button></form>{{end}}
+{{if .Resume}}<form method="post" action="/workflows/{{.WorkflowID}}/resume" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="secondary">Resume</button></form>{{end}}
+{{if .Unpublish}}<form method="post" action="/workflows/{{.WorkflowID}}/unpublish" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="danger">Unpublish</button></form>{{end}}
+{{end}}
 {{define "layout"}}<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -19,6 +24,7 @@
 <main>
 {{template "content" .}}
 </main>
+<script src="/static/app.js" defer></script>
 </body>
 </html>
 {{end}}
