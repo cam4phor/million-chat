@@ -13,7 +13,7 @@ import (
 func TestS31_DMAnswersFollowAsk(t *testing.T) {
 	w := New(t)
 	acct := w.Account("acct")
-	wf, media := w.Reel(acct, ReelOpts{DMKeyword: "LINK"})
+	wf, media := w.Reel(acct, ReelOpts{DMKeyword: "LINK", Steps: ContinueSteps()})
 	w.Meta.SetFollows("ann", false)
 	w.Comment(acct, media, "ann", "link")
 	w.RunFor(time.Minute)

@@ -211,6 +211,14 @@ func DefaultSteps() []model.StepSpec {
 	}
 }
 
+// ContinueSteps is DefaultSteps with a follow gate that sends the link even
+// when the person still does not follow.
+func ContinueSteps() []model.StepSpec {
+	s := DefaultSteps()
+	s[1].Config = json.RawMessage(`{"if_not_following":"continue"}`)
+	return s
+}
+
 // Reel publishes a workflow on a new reel of acct.
 func (w *World) Reel(acct int64, o ReelOpts) (workflowID int64, mediaID string) {
 	w.T.Helper()

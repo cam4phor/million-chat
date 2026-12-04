@@ -12,7 +12,7 @@ import (
 func TestS09_OldButton(t *testing.T) {
 	w := New(t)
 	acct := w.Account("acct")
-	wf, media := w.Reel(acct, ReelOpts{})
+	wf, media := w.Reel(acct, ReelOpts{Steps: ContinueSteps()})
 	w.Comment(acct, media, "ann", "link")
 	run := w.RunOf(wf, "ann")
 	w.sentWaiting(run.ID, model.StepGreeting)

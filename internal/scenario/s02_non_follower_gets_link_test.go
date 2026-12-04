@@ -9,12 +9,12 @@ import (
 	"github.com/million-chat/mc/internal/model"
 )
 
-// TestS02_NonFollowerGetsLink: the follow check says no → follow ask with a
+// TestS02_NonFollowerGetsLink (gate set to continue): the follow check says no → follow ask with a
 // Done button → tap → link → Done.
 func TestS02_NonFollowerGetsLink(t *testing.T) {
 	w := New(t)
 	acct := w.Account("acct")
-	wf, media := w.Reel(acct, ReelOpts{})
+	wf, media := w.Reel(acct, ReelOpts{Steps: ContinueSteps()})
 	w.Meta.SetFollows("ann", false)
 	w.Comment(acct, media, "ann", "link")
 	w.RunFor(time.Minute)
