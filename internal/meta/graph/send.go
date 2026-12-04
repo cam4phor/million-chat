@@ -78,7 +78,12 @@ func buildMessage(m meta.Message) message {
 
 // send posts a message with the account's Page token when it has one (see
 // sendViaPage), otherwise with its Instagram token.
-func (c *Client) send(ctx context.Context, kind string, acct int64, rcpt recipient, m meta.Message) (meta.Result, error) {
+func (c *Client) send(ctx context.Context, kind string, acct int64, rcpt recipient, m meta.Message) (res meta.Result, err error) {
+	defer func() {
+		if err != nil { // Meta's own words, for diagnosis; tokens are redacted by exec
+			slog.Warn("graph: send failed", "account", acct, "kind", kind, "err", err)
+		}
+	}()
 	body := sendBody{Recipient: rcpt, Message: buildMessage(m)}
 	if raw, done, err := c.sendViaPage(ctx, kind, acct, body); done {
 		if err != nil {
