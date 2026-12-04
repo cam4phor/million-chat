@@ -5,7 +5,10 @@ package metafake
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +26,10 @@ const (
 	KindListComments   CallKind = "list_comments"
 	KindSubscribedApps CallKind = "subscribed_apps"
 	KindSubscribe      CallKind = "subscribe"
+	KindExchangeCode   CallKind = "exchange_code"
+	KindRefreshToken   CallKind = "refresh_token"
+	KindMe             CallKind = "me"
+	KindListReels      CallKind = "list_reels"
 )
 
 // Call is one recorded call. For comment calls IGUserID is the commenter
@@ -36,6 +43,9 @@ type Call struct {
 	Buttons   []meta.Button
 	Since     time.Time // RecentOutgoing and ListComments
 	MediaID   string    // ListComments only
+	Code      string    // ExchangeCode: the authorization code
+	Token     string    // RefreshToken and Me: the token passed in
+	After     string    // ListReels: the cursor passed in
 }
 
 type key struct {
@@ -56,9 +66,19 @@ type Fake struct {
 	unsub      map[int64]bool           // accounts SetSubscribed(false) was called for
 	listed     map[int64][]meta.Comment // comments ListComments returns, per account
 	listHook   func(mediaID string)     // called by ListComments before it takes mu
+	exchange   meta.TokenGrant          // what ExchangeCode returns
+	refresh    meta.TokenGrant          // what RefreshToken returns
+	profile    meta.Profile             // what Me returns
+	reelPages  map[int64][]ReelPage     // pages ListReels serves, per account
 }
 
-var _ meta.Meta = (*Fake)(nil)
+// ReelPage is one page ListReels serves.
+type ReelPage struct{ Reels []meta.Reel }
+
+var (
+	_ meta.Meta     = (*Fake)(nil)
+	_ meta.Accounts = (*Fake)(nil)
+)
 
 func New() *Fake {
 	return &Fake{
@@ -68,6 +88,7 @@ func New() *Fake {
 		commenters: map[string]string{},
 		unsub:      map[int64]bool{},
 		listed:     map[int64][]meta.Comment{},
+		reelPages:  map[int64][]ReelPage{},
 	}
 }
 
@@ -264,4 +285,78 @@ func (f *Fake) Subscribe(_ context.Context, acct int64) error {
 	}
 	f.unsub[acct] = false
 	return nil
+}
+
+// SetExchange sets the grant ExchangeCode returns.
+func (f *Fake) SetExchange(g meta.TokenGrant) { f.mu.Lock(); defer f.mu.Unlock(); f.exchange = g }
+
+// SetRefresh sets the grant RefreshToken returns.
+func (f *Fake) SetRefresh(g meta.TokenGrant) { f.mu.Lock(); defer f.mu.Unlock(); f.refresh = g }
+
+// SetProfile sets the profile Me returns.
+func (f *Fake) SetProfile(p meta.Profile) { f.mu.Lock(); defer f.mu.Unlock(); f.profile = p }
+
+// SetReelPages sets the pages ListReels serves for acct: after "" is the first
+// page and each page's cursor is "p<n>" for the page after it.
+func (f *Fake) SetReelPages(acct int64, pages ...ReelPage) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reelPages[acct] = pages
+}
+
+// AuthorizeURL returns a fixed fake URL that carries state and redirectURI.
+func (f *Fake) AuthorizeURL(state, redirectURI string) string {
+	return "https://oauth.fake.test/authorize?state=" + url.QueryEscape(state) + "&redirect_uri=" + url.QueryEscape(redirectURI)
+}
+
+func (f *Fake) ExchangeCode(_ context.Context, code, _ string) (meta.TokenGrant, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record(Call{Kind: KindExchangeCode, Code: code}); err != nil {
+		return meta.TokenGrant{}, err
+	}
+	return f.exchange, nil
+}
+
+func (f *Fake) RefreshToken(_ context.Context, token string) (meta.TokenGrant, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record(Call{Kind: KindRefreshToken, Token: token}); err != nil {
+		return meta.TokenGrant{}, err
+	}
+	return f.refresh, nil
+}
+
+func (f *Fake) Me(_ context.Context, token string) (meta.Profile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record(Call{Kind: KindMe, Token: token}); err != nil {
+		return meta.Profile{}, err
+	}
+	return f.profile, nil
+}
+
+func (f *Fake) ListReels(_ context.Context, acct int64, after string) ([]meta.Reel, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record(Call{Kind: KindListReels, Acct: acct, After: after}); err != nil {
+		return nil, "", err
+	}
+	pages := f.reelPages[acct]
+	i := 0
+	if after != "" {
+		n, err := strconv.Atoi(strings.TrimPrefix(after, "p"))
+		if err != nil || n < 1 || n >= len(pages) {
+			return nil, "", nil
+		}
+		i = n
+	}
+	if i >= len(pages) {
+		return nil, "", nil
+	}
+	next := ""
+	if i+1 < len(pages) {
+		next = "p" + strconv.Itoa(i+1)
+	}
+	return slices.Clone(pages[i].Reels), next, nil
 }

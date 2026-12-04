@@ -25,6 +25,13 @@ type Config struct {
 	GraphBase string
 	Version   string
 	HTTP      *http.Client // nil means a client with no timeout of its own
+	// AppID and AppSecret identify the Meta app for Instagram Login. The
+	// secret goes only in the OAuth form body and query, never in a log.
+	AppID, AppSecret string
+	// OAuthURL is the authorize page, TokenURL the short-lived code exchange.
+	OAuthURL, TokenURL string
+	// Now is the clock for token expiry; nil means time.Now.
+	Now func() time.Time
 	// CallTimeout bounds each call. Zero means engine.MetaCallDeadline.
 	CallTimeout time.Duration
 }
@@ -66,43 +73,50 @@ func New(cfg Config, ts TokenSource, obs Observer) *Client {
 	if cfg.CallTimeout <= 0 {
 		cfg.CallTimeout = engine.MetaCallDeadline
 	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
 	cfg.GraphBase = strings.TrimRight(cfg.GraphBase, "/")
 	return &Client{cfg: cfg, ts: ts, obs: obs, http: h}
 }
 
-// post sends body as JSON to {GraphBase}/{Version}/{path} with the bearer
-// token and returns the 2xx response body. Every failure is a *meta.GraphError
-// (a transport error or timeout is the empty one) except a TokenSource error.
-// No error text carries the token or any response body.
-func (c *Client) post(ctx context.Context, kind string, acct int64, path func(igUserID string) string, body any) ([]byte, error) {
-	igUserID, token, err := c.ts.Token(ctx, acct)
-	if err != nil {
-		return nil, err
-	}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
+// call is one HTTP request. bearer, when set, is sent as the Authorization
+// header. redact lists secrets that must not survive into an error message.
+type call struct {
+	kind, method, url, ctype string
+	body                     []byte
+	bearer                   string
+	redact                   []string
+}
+
+// exec runs one call and returns the 2xx response body. Every failure is a
+// *meta.GraphError (a transport error or timeout is the empty one, which never
+// carries the URL: it can hold a secret in its query). No error text carries
+// a redact entry or any response body.
+func (c *Client) exec(ctx context.Context, k call) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.CallTimeout)
 	defer cancel()
-	url := c.cfg.GraphBase + "/" + c.cfg.Version + "/" + path(igUserID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, k.method, k.url, bytes.NewReader(k.body))
 	if err != nil {
 		return nil, &meta.GraphError{}
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
+	if k.ctype != "" {
+		req.Header.Set("Content-Type", k.ctype)
+	}
+	if k.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+k.bearer)
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		c.obs.Call(kind, 0, 0, -1)
+		c.obs.Call(k.kind, 0, 0, -1)
 		return nil, &meta.GraphError{}
 	}
 	defer resp.Body.Close()
 	usage := appUsage(resp.Header.Get("X-App-Usage"))
 	raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if rerr != nil {
-		c.obs.Call(kind, resp.StatusCode, 0, usage)
+		c.obs.Call(k.kind, resp.StatusCode, 0, usage)
 		if resp.StatusCode/100 != 2 {
 			// A cut-off error body: the status is still real evidence.
 			return nil, &meta.GraphError{HTTPStatus: resp.StatusCode}
@@ -111,7 +125,7 @@ func (c *Client) post(ctx context.Context, kind string, acct int64, path func(ig
 		return nil, &meta.GraphError{}
 	}
 	if resp.StatusCode/100 == 2 {
-		c.obs.Call(kind, resp.StatusCode, 0, usage)
+		c.obs.Call(k.kind, resp.StatusCode, 0, usage)
 		return raw, nil
 	}
 	ge := &meta.GraphError{HTTPStatus: resp.StatusCode}
@@ -121,17 +135,50 @@ func (c *Client) post(ctx context.Context, kind string, acct int64, path func(ig
 			Subcode int    `json:"error_subcode"`
 			Message string `json:"message"`
 		} `json:"error"`
+		// The Instagram Login code exchange fails in a flat shape.
+		Code         int    `json:"code"`
+		ErrorMessage string `json:"error_message"`
 	}
 	if json.Unmarshal(raw, &eb) == nil {
-		ge.Code, ge.Subcode = eb.Error.Code, eb.Error.Subcode
-		// A body can echo the request, so the token never rides into an error.
-		ge.Message = eb.Error.Message
-		if token != "" {
-			ge.Message = strings.ReplaceAll(ge.Message, token, "[redacted]")
+		ge.Code, ge.Subcode, ge.Message = eb.Error.Code, eb.Error.Subcode, eb.Error.Message
+		if ge.Code == 0 && eb.ErrorMessage != "" {
+			ge.Code, ge.Message = eb.Code, eb.ErrorMessage
+		}
+		// A body can echo the request, so no secret rides into an error.
+		for _, s := range k.redact {
+			if s != "" {
+				ge.Message = strings.ReplaceAll(ge.Message, s, "[redacted]")
+			}
 		}
 	}
-	c.obs.Call(kind, ge.HTTPStatus, ge.Code, usage)
+	c.obs.Call(k.kind, ge.HTTPStatus, ge.Code, usage)
 	return nil, ge
+}
+
+// authed runs a call as account acct: the token comes from the TokenSource and
+// is sent as a bearer. url builds the request URL from the account's ig_user_id.
+func (c *Client) authed(ctx context.Context, kind, method string, acct int64, url func(igUserID string) string, ctype string, body []byte) ([]byte, error) {
+	igUserID, token, err := c.ts.Token(ctx, acct)
+	if err != nil {
+		return nil, err
+	}
+	return c.exec(ctx, call{kind: kind, method: method, url: url(igUserID), ctype: ctype, body: body,
+		bearer: token, redact: []string{token}})
+}
+
+// post sends body as JSON to {GraphBase}/{Version}/{path}.
+func (c *Client) post(ctx context.Context, kind string, acct int64, path func(igUserID string) string, body any) ([]byte, error) {
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	return c.authed(ctx, kind, http.MethodPost, acct, func(ig string) string { return c.versioned(path(ig)) },
+		"application/json", payload)
+}
+
+// versioned is {GraphBase}/{Version}/{path}.
+func (c *Client) versioned(path string) string {
+	return c.cfg.GraphBase + "/" + c.cfg.Version + "/" + path
 }
 
 // messageID reads message_id (or id, which the replies edge returns) from a 2xx

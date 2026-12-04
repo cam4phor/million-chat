@@ -20,7 +20,7 @@ func env(m map[string]string) func(string) string { return func(k string) string
 
 func TestLoadConfig_Defaults(t *testing.T) {
 	cfg, err := loadConfig(env(map[string]string{
-		"DATABASE_URL": "postgres://u:p@h/db", "MC_APP_SECRET": "s3cret-value", "MC_VERIFY_TOKEN": "v3rify-value", "MC_TOKEN_KEY": testTokenKey,
+		"DATABASE_URL": "postgres://u:p@h/db", "MC_APP_SECRET": "s3cret-value", "MC_VERIFY_TOKEN": "v3rify-value", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +32,7 @@ func TestLoadConfig_Defaults(t *testing.T) {
 
 func TestLoadConfig_Overrides(t *testing.T) {
 	cfg, err := loadConfig(env(map[string]string{
-		"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_STEP_WORKERS": "50", "MC_ADDR": ":9999",
+		"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1", "MC_STEP_WORKERS": "50", "MC_ADDR": ":9999",
 	}))
 	if err != nil || cfg.StepWorkers != 50 || cfg.Addr != ":9999" {
 		t.Fatalf("cfg = %+v, err = %v", cfg, err)
@@ -42,8 +42,8 @@ func TestLoadConfig_Overrides(t *testing.T) {
 // A missing or bad setting is an error that names the variable and never
 // repeats a value.
 func TestLoadConfig_Errors(t *testing.T) {
-	full := map[string]string{"DATABASE_URL": "postgres://u:hunter2@h/db", "MC_APP_SECRET": "topsecret", "MC_VERIFY_TOKEN": "tok", "MC_TOKEN_KEY": testTokenKey}
-	for _, name := range []string{"DATABASE_URL", "MC_APP_SECRET", "MC_VERIFY_TOKEN", "MC_TOKEN_KEY"} {
+	full := map[string]string{"DATABASE_URL": "postgres://u:hunter2@h/db", "MC_APP_SECRET": "topsecret", "MC_VERIFY_TOKEN": "tok", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1"}
+	for _, name := range []string{"DATABASE_URL", "MC_APP_SECRET", "MC_VERIFY_TOKEN", "MC_TOKEN_KEY", "MC_APP_ID"} {
 		m := map[string]string{}
 		for k, v := range full {
 			if k != name {
@@ -96,26 +96,8 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
-func TestStubMeta_EveryCallErrors(t *testing.T) {
-	m := stubMeta{}
-	ctx := context.Background()
-	_, e1 := m.SendDM(ctx, 1, "u", metaMessage())
-	_, e2 := m.PrivateReply(ctx, 1, "c", metaMessage())
-	_, e3 := m.PublicReply(ctx, 1, "c", "t")
-	_, e4 := m.FollowCheck(ctx, 1, "u")
-	_, e5 := m.RecentOutgoing(ctx, 1, "u", testNow)
-	_, e6 := m.ListComments(ctx, 1, "m", testNow)
-	_, e7 := m.SubscribedApps(ctx, 1)
-	e8 := m.Subscribe(ctx, 1)
-	for i, err := range []error{e1, e2, e3, e4, e5, e6, e7, e8} {
-		if err == nil || !strings.Contains(err.Error(), "real Meta client is slice 2") {
-			t.Errorf("call %d: err = %v", i+1, err)
-		}
-	}
-}
-
 func TestLoadConfig_DBMaxConns(t *testing.T) {
-	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey}
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1"}
 	cfg, err := loadConfig(env(base))
 	if err != nil || cfg.DBMaxConns != 40 {
 		t.Fatalf("default: %+v, %v", cfg, err)
@@ -133,7 +115,7 @@ func TestLoadConfig_DBMaxConns(t *testing.T) {
 }
 
 func TestLoadConfig_LimitsFile(t *testing.T) {
-	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey}
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1"}
 	cfg, err := loadConfig(env(base))
 	if err != nil || cfg.LimitsFile != "" {
 		t.Fatalf("unset: cfg.LimitsFile = %q, err = %v", cfg.LimitsFile, err)
@@ -156,7 +138,7 @@ func TestRun_BadLimitsFileNamesFileNotContent(t *testing.T) {
 }
 
 func TestLoadConfig_TokenKey(t *testing.T) {
-	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b"}
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_APP_ID": "app-1"}
 	for _, bad := range []string{"", "c2hvcnQ=", "%%%not-base64%%%"} {
 		m := map[string]string{"MC_TOKEN_KEY": bad}
 		for k, v := range base {
@@ -173,5 +155,24 @@ func TestLoadConfig_TokenKey(t *testing.T) {
 	cfg, err := loadConfig(env(base))
 	if err != nil || len(cfg.TokenKey) != 32 {
 		t.Fatalf("valid key: %+v, %v", cfg, err)
+	}
+}
+
+func TestConfig_GraphDefaults(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1"}
+	cfg, err := loadConfig(env(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AppID != "app-1" || cfg.GraphBase != "https://graph.instagram.com" || cfg.GraphVersion != "v27.0" ||
+		cfg.IGOAuthURL != "https://www.instagram.com/oauth/authorize" || cfg.IGTokenURL != "https://api.instagram.com/oauth/access_token" {
+		t.Fatalf("defaults = %+v", cfg)
+	}
+	base["MC_GRAPH_VERSION"], base["MC_GRAPH_BASE"] = "v99.0", "http://127.0.0.1:1"
+	base["MC_IG_OAUTH_URL"], base["MC_IG_TOKEN_URL"] = "http://127.0.0.1:2/a", "http://127.0.0.1:3/t"
+	cfg, err = loadConfig(env(base))
+	if err != nil || cfg.GraphVersion != "v99.0" || cfg.GraphBase != "http://127.0.0.1:1" ||
+		cfg.IGOAuthURL != "http://127.0.0.1:2/a" || cfg.IGTokenURL != "http://127.0.0.1:3/t" {
+		t.Fatalf("overrides = %+v, %v", cfg, err)
 	}
 }

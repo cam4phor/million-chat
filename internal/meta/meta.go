@@ -70,3 +70,32 @@ func (e *GraphError) Error() string {
 	}
 	return fmt.Sprintf("meta: code %d subcode %d (http %d): %s", e.Code, e.Subcode, e.HTTPStatus, e.Message)
 }
+
+// Accounts is the Instagram Login and account-reading half of the Graph
+// client: OAuth, token refresh, profile and reel listing (design §8.9).
+type Accounts interface {
+	AuthorizeURL(state, redirectURI string) string
+	// ExchangeCode does the short-lived code exchange, then the long-lived one.
+	ExchangeCode(ctx context.Context, code, redirectURI string) (TokenGrant, error)
+	RefreshToken(ctx context.Context, token string) (TokenGrant, error)
+	Me(ctx context.Context, token string) (Profile, error)
+	// ListReels returns one page of the account's reels; next is "" on the last page.
+	ListReels(ctx context.Context, acct int64, after string) (reels []Reel, next string, err error)
+}
+
+// Reel is one reel as listed for the reel picker.
+type Reel struct {
+	ID, Caption, MediaType, ThumbnailURL, Permalink string
+	Timestamp                                       time.Time
+}
+
+// Profile is the connected Instagram account.
+type Profile struct {
+	IGUserID, Username, PictureURL string
+}
+
+// TokenGrant is a long-lived access token and when it expires.
+type TokenGrant struct {
+	Token     string
+	ExpiresAt time.Time
+}

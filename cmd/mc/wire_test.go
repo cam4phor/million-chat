@@ -10,7 +10,9 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/million-chat/mc/internal/clock"
+	"github.com/million-chat/mc/internal/meta/metafake"
 	"github.com/million-chat/mc/internal/model"
+	"github.com/million-chat/mc/internal/secret"
 	"github.com/million-chat/mc/internal/store/storetest"
 )
 
@@ -20,7 +22,7 @@ import (
 func TestWire(t *testing.T) {
 	pool := storetest.MigratedDB(t)
 	cfg := config{StepWorkers: 7}
-	_, workers, err := wire(pool, cfg, clock.System{}, stubMeta{})
+	_, workers, err := wire(pool, cfg, clock.System{}, metafake.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +121,7 @@ func probes(w *river.Workers) map[string]error {
 // A periodic job is not inserted again while one of its kind waits or runs.
 func TestPeriodicJobsAreUnique(t *testing.T) {
 	pool := storetest.MigratedDB(t)
-	riv, _, err := wire(pool, config{StepWorkers: 1}, clock.System{}, stubMeta{})
+	riv, _, err := wire(pool, config{StepWorkers: 1}, clock.System{}, metafake.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,5 +198,31 @@ func TestStartRiver_SignalDoesNotCancelRunningJob(t *testing.T) {
 	defer cancel()
 	if err := riv.Stop(stop); err != nil {
 		t.Fatalf("Stop: %v", err)
+	}
+}
+
+// dbTokens hands the graph client the account's ig_user_id and its decrypted
+// token, read with the clock's time.
+func TestDBTokens(t *testing.T) {
+	pool := storetest.MigratedDB(t)
+	ctx := context.Background()
+	box, err := secret.NewBox(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var acct int64
+	if err := pool.QueryRow(ctx, `WITH u AS (INSERT INTO users (email) VALUES ('t@example.test') RETURNING id),
+		w AS (INSERT INTO workspaces (owner_id) SELECT id FROM u RETURNING id)
+		INSERT INTO ig_accounts (workspace_id, ig_user_id, token_enc, token_expires_at)
+		SELECT id, '17841', $1, $2 FROM w RETURNING id`, box.Seal([]byte("TOK-1")), testNow.Add(time.Hour)).Scan(&acct); err != nil {
+		t.Fatal(err)
+	}
+	ts := dbTokens{pool: pool, box: box, clk: clock.System{}}
+	ig, tok, err := ts.Token(ctx, acct)
+	if err != nil || ig != "17841" || tok != "TOK-1" {
+		t.Fatalf("Token = %q, %q, %v", ig, tok, err)
+	}
+	if _, _, err := ts.Token(ctx, acct+999); err == nil {
+		t.Fatal("unknown account: want an error")
 	}
 }

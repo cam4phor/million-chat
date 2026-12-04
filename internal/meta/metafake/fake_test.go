@@ -2,6 +2,8 @@ package metafake_test
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -72,5 +74,44 @@ func TestRecentOutgoingHonoursSince(t *testing.T) {
 	}
 	if got, _ := f.RecentOutgoing(context.Background(), 1, "u1", at.Add(time.Second)); len(got) != 0 {
 		t.Fatalf("since after delivery: %v, want none", got)
+	}
+}
+
+func TestFake_Accounts(t *testing.T) {
+	f := metafake.New()
+	ctx := t.Context()
+	exp := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	f.SetExchange(meta.TokenGrant{Token: "long", ExpiresAt: exp})
+	f.SetRefresh(meta.TokenGrant{Token: "fresh", ExpiresAt: exp})
+	f.SetProfile(meta.Profile{IGUserID: "u1", Username: "shop"})
+	f.SetReelPages(1, metafake.ReelPage{Reels: []meta.Reel{{ID: "a"}}}, metafake.ReelPage{Reels: []meta.Reel{{ID: "b"}}})
+
+	if g, err := f.ExchangeCode(ctx, "C", "r"); err != nil || g.Token != "long" {
+		t.Fatalf("ExchangeCode = %+v, %v", g, err)
+	}
+	if g, err := f.RefreshToken(ctx, "old"); err != nil || g.Token != "fresh" {
+		t.Fatalf("RefreshToken = %+v, %v", g, err)
+	}
+	if p, err := f.Me(ctx, "tok"); err != nil || p.Username != "shop" {
+		t.Fatalf("Me = %+v, %v", p, err)
+	}
+	r1, next, _ := f.ListReels(ctx, 1, "")
+	r2, last, _ := f.ListReels(ctx, 1, next)
+	if r1[0].ID != "a" || next == "" || r2[0].ID != "b" || last != "" {
+		t.Fatalf("pages = %v %q %v %q", r1, next, r2, last)
+	}
+
+	boom := errors.New("boom")
+	f.Script(metafake.KindMe, "", boom)
+	if _, err := f.Me(ctx, "t2"); err != boom {
+		t.Fatalf("scripted Me err = %v", err)
+	}
+	var kinds []metafake.CallKind
+	for _, c := range f.Calls() {
+		kinds = append(kinds, c.Kind)
+	}
+	want := []metafake.CallKind{metafake.KindExchangeCode, metafake.KindRefreshToken, metafake.KindMe, metafake.KindListReels, metafake.KindListReels, metafake.KindMe}
+	if !slices.Equal(kinds, want) {
+		t.Fatalf("calls = %v", kinds)
 	}
 }

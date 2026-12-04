@@ -1,0 +1,208 @@
+package graph
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/million-chat/mc/internal/meta"
+)
+
+// maxCommentPages is a safety cap on one ListComments walk, so a feed that
+// never reaches `since` cannot loop forever. Meta lists newest first, so a
+// walk normally stops long before it.
+const maxCommentPages = 50
+
+const subscribedFields = "comments,messages,messaging_postbacks"
+
+var errForeignNext = errors.New("graph: paging.next points outside GraphBase")
+
+// get is an authenticated GET of {GraphBase}/{Version}/{path}?query.
+func (c *Client) get(ctx context.Context, kind string, acct int64, path func(igUserID string) string, q url.Values) ([]byte, error) {
+	return c.authed(ctx, kind, http.MethodGet, acct, func(ig string) string { return c.versioned(path(ig)) + "?" + q.Encode() }, "", nil)
+}
+
+// getNext follows a paging.next URL, but only one on GraphBase's own host, so
+// the bearer token never goes elsewhere.
+func (c *Client) getNext(ctx context.Context, kind string, acct int64, next string) ([]byte, error) {
+	n, err1 := url.Parse(next)
+	b, err2 := url.Parse(c.cfg.GraphBase)
+	if err1 != nil || err2 != nil || n.Scheme != b.Scheme || n.Host != b.Host {
+		return nil, errForeignNext
+	}
+	return c.authed(ctx, kind, http.MethodGet, acct, func(string) string { return next }, "", nil)
+}
+
+// parseTime reads Meta's timestamps ("2026-12-04T10:00:00+0000").
+func parseTime(s string) time.Time {
+	for _, layout := range []string{"2006-01-02T15:04:05-0700", time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
+}
+
+// FollowCheck reports whether the user follows the account.
+func (c *Client) FollowCheck(ctx context.Context, acct int64, igUserID string) (bool, error) {
+	raw, err := c.get(ctx, "follow_check", acct, func(string) string { return igUserID },
+		url.Values{"fields": {"is_user_follow_business"}})
+	if err != nil {
+		return false, err
+	}
+	var b struct {
+		Follows bool `json:"is_user_follow_business"`
+	}
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return false, &meta.GraphError{}
+	}
+	return b.Follows, nil
+}
+
+// RecentOutgoing returns the texts the account itself sent to igUserID at or
+// after since.
+func (c *Client) RecentOutgoing(ctx context.Context, acct int64, igUserID string, since time.Time) ([]string, error) {
+	var self string
+	raw, err := c.get(ctx, "recent_outgoing", acct, func(ig string) string { self = ig; return ig + "/conversations" },
+		url.Values{"platform": {"instagram"}, "user_id": {igUserID}, "fields": {"messages.limit(10){message,from,created_time}"}})
+	if err != nil {
+		return nil, err
+	}
+	var b struct {
+		Data []struct {
+			Messages struct {
+				Data []struct {
+					Message string `json:"message"`
+					From    struct {
+						ID string `json:"id"`
+					} `json:"from"`
+					CreatedTime string `json:"created_time"`
+				} `json:"data"`
+			} `json:"messages"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return nil, &meta.GraphError{}
+	}
+	var texts []string
+	for _, conv := range b.Data {
+		for _, m := range conv.Messages.Data {
+			if m.From.ID == self && !parseTime(m.CreatedTime).Before(since) {
+				texts = append(texts, m.Message)
+			}
+		}
+	}
+	return texts, nil
+}
+
+// ListComments returns the media's comments at or after since. Meta lists
+// newest first, so the walk stops at the first older comment (or after
+// maxCommentPages pages).
+func (c *Client) ListComments(ctx context.Context, acct int64, mediaID string, since time.Time) ([]meta.Comment, error) {
+	var out []meta.Comment
+	raw, err := c.get(ctx, "list_comments", acct, func(string) string { return mediaID + "/comments" },
+		url.Values{"fields": {"id,text,timestamp,from"}})
+	for page := 1; ; page++ {
+		if err != nil {
+			return nil, err
+		}
+		var b struct {
+			Data []struct {
+				ID        string `json:"id"`
+				Text      string `json:"text"`
+				Timestamp string `json:"timestamp"`
+				From      struct {
+					ID string `json:"id"`
+				} `json:"from"`
+			} `json:"data"`
+			Paging struct {
+				Next string `json:"next"`
+			} `json:"paging"`
+		}
+		if err := json.Unmarshal(raw, &b); err != nil {
+			return nil, &meta.GraphError{}
+		}
+		for _, d := range b.Data {
+			at := parseTime(d.Timestamp)
+			if at.Before(since) {
+				return out, nil
+			}
+			out = append(out, meta.Comment{ID: d.ID, MediaID: mediaID, FromID: d.From.ID, Text: d.Text, CommentedAt: at})
+		}
+		if b.Paging.Next == "" || page >= maxCommentPages {
+			return out, nil
+		}
+		raw, err = c.getNext(ctx, "list_comments", acct, b.Paging.Next)
+	}
+}
+
+// SubscribedApps reports whether the account has this app subscribed.
+func (c *Client) SubscribedApps(ctx context.Context, acct int64) (bool, error) {
+	raw, err := c.get(ctx, "subscribed_apps", acct, func(ig string) string { return ig + "/subscribed_apps" }, nil)
+	if err != nil {
+		return false, err
+	}
+	var b struct {
+		Data []json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return false, &meta.GraphError{}
+	}
+	return len(b.Data) > 0, nil
+}
+
+// Subscribe subscribes the app to the account's comments, messages and postbacks.
+func (c *Client) Subscribe(ctx context.Context, acct int64) error {
+	_, err := c.authed(ctx, "subscribe", http.MethodPost, acct, func(ig string) string {
+		return c.versioned(ig+"/subscribed_apps") + "?" + url.Values{"subscribed_fields": {subscribedFields}}.Encode()
+	}, "", nil)
+	return err
+}
+
+// ListReels returns one page of the account's reels (media_product_type REELS)
+// and the cursor of the next page, "" on the last.
+func (c *Client) ListReels(ctx context.Context, acct int64, after string) ([]meta.Reel, string, error) {
+	q := url.Values{"fields": {"id,caption,media_type,media_product_type,thumbnail_url,permalink,timestamp"}}
+	if after != "" {
+		q.Set("after", after)
+	}
+	raw, err := c.get(ctx, "list_reels", acct, func(ig string) string { return ig + "/media" }, q)
+	if err != nil {
+		return nil, "", err
+	}
+	var b struct {
+		Data []struct {
+			ID           string `json:"id"`
+			Caption      string `json:"caption"`
+			MediaType    string `json:"media_type"`
+			ProductType  string `json:"media_product_type"`
+			ThumbnailURL string `json:"thumbnail_url"`
+			Permalink    string `json:"permalink"`
+			Timestamp    string `json:"timestamp"`
+		} `json:"data"`
+		Paging struct {
+			Cursors struct {
+				After string `json:"after"`
+			} `json:"cursors"`
+			Next string `json:"next"`
+		} `json:"paging"`
+	}
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return nil, "", &meta.GraphError{}
+	}
+	var reels []meta.Reel
+	for _, d := range b.Data {
+		if d.ProductType == "REELS" {
+			reels = append(reels, meta.Reel{ID: d.ID, Caption: d.Caption, MediaType: d.MediaType,
+				ThumbnailURL: d.ThumbnailURL, Permalink: d.Permalink, Timestamp: parseTime(d.Timestamp)})
+		}
+	}
+	next := ""
+	if b.Paging.Next != "" {
+		next = b.Paging.Cursors.After
+	}
+	return reels, next, nil
+}

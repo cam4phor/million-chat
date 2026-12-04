@@ -23,8 +23,10 @@ import (
 	"github.com/million-chat/mc/internal/ingest"
 	"github.com/million-chat/mc/internal/limits"
 	"github.com/million-chat/mc/internal/meta"
+	"github.com/million-chat/mc/internal/meta/graph"
 	"github.com/million-chat/mc/internal/model"
 	"github.com/million-chat/mc/internal/router"
+	"github.com/million-chat/mc/internal/secret"
 	"github.com/million-chat/mc/internal/store"
 )
 
@@ -102,7 +104,18 @@ func run(ctx context.Context, cfg config) error {
 	defer pool.Close()
 
 	clk := clock.System{}
-	riv, _, err := wire(pool, cfg, clk, stubMeta{})
+	box, err := secret.NewBox(cfg.TokenKey)
+	if err != nil {
+		return fmt.Errorf("token key: %w", err)
+	}
+	gc := graph.New(graph.Config{
+		GraphBase: cfg.GraphBase, Version: cfg.GraphVersion,
+		AppID: cfg.AppID, AppSecret: cfg.AppSecret, OAuthURL: cfg.IGOAuthURL, TokenURL: cfg.IGTokenURL,
+		Now: clk.Now,
+	}, dbTokens{pool: pool, box: box, clk: clk}, graph.NopObserver{}) // Task 14 swaps in the metrics observer
+	// gc is also the meta.Accounts the connect routes will use (Task 6).
+	var _ meta.Accounts = gc
+	riv, _, err := wire(pool, cfg, clk, gc)
 	if err != nil {
 		return err
 	}
@@ -174,4 +187,24 @@ func healthz(pool *pgxpool.Pool, draining *atomic.Bool) http.Handler {
 // signalContext is cancelled by SIGINT or SIGTERM.
 func signalContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+}
+
+// dbTokens is the graph client's TokenSource: the account's ig_user_id and its
+// decrypted token, read from the database on every call.
+type dbTokens struct {
+	pool *pgxpool.Pool
+	box  *secret.Box
+	clk  clock.Clock
+}
+
+func (d dbTokens) Token(ctx context.Context, acct int64) (string, string, error) {
+	var igUserID string
+	if err := d.pool.QueryRow(ctx, `SELECT ig_user_id FROM ig_accounts WHERE id = $1`, acct).Scan(&igUserID); err != nil {
+		return "", "", fmt.Errorf("load account %d: %w", acct, err)
+	}
+	token, _, err := store.LoadToken(ctx, d.pool, d.box, acct, d.clk.Now())
+	if err != nil {
+		return "", "", err
+	}
+	return igUserID, token, nil
 }

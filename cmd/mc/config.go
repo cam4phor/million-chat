@@ -19,6 +19,12 @@ type config struct {
 	Addr        string // MC_ADDR, default :8080
 	DBMaxConns  int    // MC_DB_MAX_CONNS, default 40
 	LimitsFile  string // MC_LIMITS_FILE, optional; embedded defaults when unset (design §9.4)
+
+	AppID        string // MC_APP_ID, required: the Meta app's Instagram Login client id
+	GraphBase    string // MC_GRAPH_BASE, default https://graph.instagram.com
+	GraphVersion string // MC_GRAPH_VERSION, default v27.0
+	IGOAuthURL   string // MC_IG_OAUTH_URL, default https://www.instagram.com/oauth/authorize
+	IGTokenURL   string // MC_IG_TOKEN_URL, default https://api.instagram.com/oauth/access_token
 }
 
 // loadConfig reads the settings through getenv. An error names the variable,
@@ -32,10 +38,16 @@ func loadConfig(getenv func(string) string) (config, error) {
 		Addr:        ":8080",
 		DBMaxConns:  40,
 		LimitsFile:  getenv("MC_LIMITS_FILE"),
+
+		AppID:        getenv("MC_APP_ID"),
+		GraphBase:    orDefault(getenv("MC_GRAPH_BASE"), "https://graph.instagram.com"),
+		GraphVersion: orDefault(getenv("MC_GRAPH_VERSION"), "v27.0"),
+		IGOAuthURL:   orDefault(getenv("MC_IG_OAUTH_URL"), "https://www.instagram.com/oauth/authorize"),
+		IGTokenURL:   orDefault(getenv("MC_IG_TOKEN_URL"), "https://api.instagram.com/oauth/access_token"),
 	}
 	var errs []error
 	for _, v := range []struct{ name, val string }{
-		{"DATABASE_URL", cfg.DatabaseURL}, {"MC_APP_SECRET", cfg.AppSecret}, {"MC_VERIFY_TOKEN", cfg.VerifyToken},
+		{"DATABASE_URL", cfg.DatabaseURL}, {"MC_APP_SECRET", cfg.AppSecret}, {"MC_VERIFY_TOKEN", cfg.VerifyToken}, {"MC_APP_ID", cfg.AppID},
 	} {
 		if v.val == "" {
 			errs = append(errs, fmt.Errorf("%s is not set", v.name))
@@ -68,4 +80,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		cfg.Addr = a
 	}
 	return cfg, errors.Join(errs...)
+}
+
+func orDefault(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
 }
