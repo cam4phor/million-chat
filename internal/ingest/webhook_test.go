@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/million-chat/mc/internal/ingest"
 	"github.com/million-chat/mc/internal/scenario"
 )
 
@@ -117,5 +118,20 @@ func TestWebhook_DBDown503(t *testing.T) {
 	w.Pool.Close()
 	if rec := post(w, body, w.Sign(body)); rec.Code != 503 {
 		t.Fatalf("code = %d, want 503", rec.Code)
+	}
+}
+
+// A deployment with an unset app secret must not accept payloads signed with
+// the empty key.
+func TestWebhook_EmptySecretRejects(t *testing.T) {
+	w := scenario.New(t)
+	w.Account("creator")
+	w.Handler = ingest.NewHandler(ingest.Config{}, w.Pool, w.Clock, w.River)
+	body := commentBody("creator", "c1")
+	if rec := post(w, body, ingest.Sign(nil, []byte(body))); rec.Code != 401 {
+		t.Fatalf("code = %d, want 401", rec.Code)
+	}
+	if n := count(t, w, `SELECT count(*) FROM comments`) + count(t, w, `SELECT count(*) FROM river_job`); n != 0 {
+		t.Fatalf("stored %d rows, want 0", n)
 	}
 }

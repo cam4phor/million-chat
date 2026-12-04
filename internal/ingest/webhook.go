@@ -84,7 +84,7 @@ func Sign(secret, body []byte) string {
 }
 
 func (h *handler) validSignature(body []byte, header string) bool {
-	if !strings.HasPrefix(header, "sha256=") {
+	if len(h.cfg.AppSecret) == 0 || !strings.HasPrefix(header, "sha256=") {
 		return false
 	}
 	got, err := hex.DecodeString(strings.TrimPrefix(header, "sha256="))
