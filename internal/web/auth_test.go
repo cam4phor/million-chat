@@ -3,11 +3,13 @@ package web_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -341,4 +343,64 @@ func TestFromContext_Empty(t *testing.T) {
 	if _, ok := web.FromContext(context.Background()); ok {
 		t.Fatal("FromContext on a bare context = ok")
 	}
+}
+
+// Idle expiry slides in the browser too: a request that moves last_seen_at
+// re-issues the cookie with a full 7-day MaxAge, so an active user stays
+// signed in past 7 days from login.
+func TestSession_CookieSlides(t *testing.T) {
+	e := newEnv(t)
+	c, _ := e.signIn(t)
+	for day := 1; day <= 3; day++ {
+		e.clk.Advance(5 * 24 * time.Hour)
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.AddCookie(c)
+		rec := e.do(r)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("after %d days of activity = %d, want 200", 5*day, rec.Code)
+		}
+		fresh := cookie(rec, "mc_session")
+		if fresh == nil || fresh.Value != c.Value || fresh.MaxAge != 7*24*60*60 || !fresh.HttpOnly || fresh.SameSite != http.SameSiteLaxMode {
+			t.Fatalf("after %d days: re-issued cookie = %+v, want the same id with MaxAge 7 days", 5*day, fresh)
+		}
+	}
+}
+
+// The limit holds under concurrency: of 20 parallel wrong guesses for one
+// email, at most 5 reach the password check (401); the rest get 429.
+func TestLogin_RateLimitConcurrent(t *testing.T) {
+	e := newEnv(t)
+	codes := make(chan int, 20)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			codes <- e.loginNoFatal(testEmail, fmt.Sprintf("wrong password %02d", i))
+		})
+	}
+	wg.Wait()
+	close(codes)
+	got := map[int]int{}
+	for c := range codes {
+		got[c]++
+	}
+	if got[http.StatusUnauthorized] > 5 || got[http.StatusUnauthorized]+got[http.StatusTooManyRequests] != 20 {
+		t.Fatalf("codes = %v, want at most 5 × 401 and the rest 429", got)
+	}
+	if rec := e.login(t, testEmail, testPassword); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("right password after the burst = %d, want 429", rec.Code)
+	}
+}
+
+// loginNoFatal is login for goroutines: it returns the status, or 0.
+func (e *env) loginNoFatal(email, password string) int {
+	page := e.do(httptest.NewRequest(http.MethodGet, "/login", nil))
+	pre := cookie(page, "mc_csrf_pre")
+	if pre == nil {
+		return 0
+	}
+	form := url.Values{"email": {email}, "password": {password}, "csrf": {pre.Value}}
+	r := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.AddCookie(pre)
+	return e.do(r).Code
 }

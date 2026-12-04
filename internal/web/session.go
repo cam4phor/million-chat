@@ -58,29 +58,37 @@ func (svc *Service) CreateSession(ctx context.Context, userID int64) (Session, e
 // LookupSession returns the session with this id if it was used within the
 // idle expiry. An expired session is deleted.
 func (svc *Service) LookupSession(ctx context.Context, id string) (Session, bool, error) {
+	sess, ok, _, err := svc.lookupSession(ctx, id)
+	return sess, ok, err
+}
+
+// lookupSession is LookupSession that also reports whether last_seen_at
+// moved, so the caller can slide the cookie's MaxAge with it.
+func (svc *Service) lookupSession(ctx context.Context, id string) (sess Session, ok, touched bool, err error) {
 	if !isHex(id, 32) {
-		return Session{}, false, nil
+		return Session{}, false, false, nil
 	}
 	s := Session{ID: id}
 	var lastSeen time.Time
-	err := svc.d.Pool.QueryRow(ctx, `SELECT user_id, workspace_id, csrf, last_seen_at FROM sessions WHERE id = $1`, id).
+	err = svc.d.Pool.QueryRow(ctx, `SELECT user_id, workspace_id, csrf, last_seen_at FROM sessions WHERE id = $1`, id).
 		Scan(&s.UserID, &s.WorkspaceID, &s.CSRF, &lastSeen)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Session{}, false, nil
+		return Session{}, false, false, nil
 	}
 	if err != nil {
-		return Session{}, false, fmt.Errorf("web: load session: %w", err)
+		return Session{}, false, false, fmt.Errorf("web: load session: %w", err)
 	}
 	now := svc.d.Clock.Now()
 	if now.Sub(lastSeen) > idleExpiry {
-		return Session{}, false, svc.DeleteSession(ctx, id)
+		return Session{}, false, false, svc.DeleteSession(ctx, id)
 	}
 	if now.Sub(lastSeen) >= touchEvery {
 		if _, err := svc.d.Pool.Exec(ctx, `UPDATE sessions SET last_seen_at = $2 WHERE id = $1`, id, now); err != nil {
-			return Session{}, false, fmt.Errorf("web: touch session: %w", err)
+			return Session{}, false, false, fmt.Errorf("web: touch session: %w", err)
 		}
+		touched = true
 	}
-	return s, true, nil
+	return s, true, touched, nil
 }
 
 // DeleteSession signs a session out.
@@ -102,10 +110,10 @@ func (s *server) page(h http.Handler) http.Handler { return s.withSession(false,
 func (s *server) withSession(api bool, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var sess Session
-		ok := false
+		ok, touched := false, false
 		if c, err := r.Cookie(sessionCookie); err == nil {
 			var lerr error
-			if sess, ok, lerr = s.svc.LookupSession(r.Context(), c.Value); lerr != nil {
+			if sess, ok, touched, lerr = s.svc.lookupSession(r.Context(), c.Value); lerr != nil {
 				slog.Error("web: session", "err", lerr)
 				if api {
 					writeError(w, http.StatusInternalServerError, "internal error")
@@ -130,6 +138,10 @@ func (s *server) withSession(api bool, h http.Handler) http.Handler {
 				http.Error(w, "missing or wrong CSRF token; reload the page and try again", http.StatusForbidden)
 			}
 			return
+		}
+		if touched {
+			// Idle expiry: the cookie's 7 days restart with last_seen_at.
+			s.setSessionCookie(w, sess.ID)
 		}
 		h.ServeHTTP(w, r.WithContext(withSession(r.Context(), sess)))
 	})

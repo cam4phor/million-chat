@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -86,28 +87,23 @@ func SetPassword(ctx context.Context, pool *pgxpool.Pool, email, password string
 
 // Login checks the rate limit, then the password, and opens a session. A
 // limited email or IP gets ErrRateLimited even with the right password.
+//
+// The attempt is counted before the password check (R52): reserveAttempt
+// records it as a failure under both keys' advisory locks, so parallel
+// guesses cannot all read a count under the limit. A right password then
+// takes its rows back.
 func (svc *Service) Login(ctx context.Context, email, password, ip string) (Session, error) {
 	email = normalizeEmail(email)
 	emailKey, ipKey := "email:"+email, "ip:"+ip
 	now := svc.d.Clock.Now()
-	cutoff := now.Add(-failWindow)
 
-	if _, err := svc.d.Pool.Exec(ctx, `DELETE FROM login_failures WHERE at <= $1`, cutoff); err != nil {
-		return Session{}, fmt.Errorf("web: prune login failures: %w", err)
-	}
-	var byEmail, byIP int
-	err := svc.d.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE key = $1), count(*) FILTER (WHERE key = $2)
-		FROM login_failures WHERE key IN ($1, $2) AND at > $3`, emailKey, ipKey, cutoff).Scan(&byEmail, &byIP)
-	if err != nil {
-		return Session{}, fmt.Errorf("web: count login failures: %w", err)
-	}
-	if byEmail >= maxEmailFailures || byIP >= maxIPFailures {
-		return Session{}, ErrRateLimited
+	if err := svc.reserveAttempt(ctx, emailKey, ipKey, now); err != nil {
+		return Session{}, err
 	}
 
 	var userID int64
 	var hash *string
-	err = svc.d.Pool.QueryRow(ctx, `SELECT id, password_hash FROM users WHERE email = $1`, email).Scan(&userID, &hash)
+	err := svc.d.Pool.QueryRow(ctx, `SELECT id, password_hash FROM users WHERE email = $1`, email).Scan(&userID, &hash)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, fmt.Errorf("web: load user: %w", err)
 	}
@@ -118,15 +114,57 @@ func (svc *Service) Login(ctx context.Context, email, password, ip string) (Sess
 		_ = bcrypt.CompareHashAndPassword(dummyHash(), []byte(password))
 	}
 	if !ok {
-		if _, err := svc.d.Pool.Exec(ctx, `INSERT INTO login_failures (key, at) VALUES ($1, $3), ($2, $3)`, emailKey, ipKey, now); err != nil {
-			return Session{}, fmt.Errorf("web: record login failure: %w", err)
-		}
-		return Session{}, ErrBadLogin
+		return Session{}, ErrBadLogin // the reserved rows stay as the failure
 	}
-	if _, err := svc.d.Pool.Exec(ctx, `DELETE FROM login_failures WHERE key = $1`, emailKey); err != nil {
+	// Success: the email's failures are cleared and this attempt's IP row is
+	// taken back.
+	_, err = svc.d.Pool.Exec(ctx, `WITH e AS (DELETE FROM login_failures WHERE key = $1)
+		DELETE FROM login_failures WHERE ctid = (SELECT ctid FROM login_failures WHERE key = $2 AND at = $3 LIMIT 1)`,
+		emailKey, ipKey, now)
+	if err != nil {
 		return Session{}, fmt.Errorf("web: clear login failures: %w", err)
 	}
 	return svc.CreateSession(ctx, userID)
+}
+
+// reserveAttempt counts the recent failures for both keys and, under the
+// limits, records this attempt as a failure for each, all in one
+// transaction holding both keys' advisory locks.
+func (svc *Service) reserveAttempt(ctx context.Context, emailKey, ipKey string, now time.Time) error {
+	cutoff := now.Add(-failWindow)
+	limited := false
+	err := pgx.BeginFunc(ctx, svc.d.Pool, func(tx pgx.Tx) error {
+		// Locks in a fixed order, so two attempts never wait on each other in a cycle.
+		keys := []string{emailKey, ipKey}
+		slices.Sort(keys)
+		for _, k := range keys {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, k); err != nil {
+				return err
+			}
+		}
+		// Rows past the window count for nobody; prune them all.
+		if _, err := tx.Exec(ctx, `DELETE FROM login_failures WHERE at <= $1`, cutoff); err != nil {
+			return err
+		}
+		var byEmail, byIP int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE key = $1), count(*) FILTER (WHERE key = $2)
+			FROM login_failures WHERE key IN ($1, $2) AND at > $3`, emailKey, ipKey, cutoff).Scan(&byEmail, &byIP); err != nil {
+			return err
+		}
+		if byEmail >= maxEmailFailures || byIP >= maxIPFailures {
+			limited = true
+			return nil
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO login_failures (key, at) VALUES ($1, $3), ($2, $3)`, emailKey, ipKey, now)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("web: login limit: %w", err)
+	}
+	if limited {
+		return ErrRateLimited
+	}
+	return nil
 }
 
 // clientIP is the host part of r.RemoteAddr; no proxy header is trusted.

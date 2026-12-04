@@ -202,7 +202,7 @@ The job queue is **River** (https://riverqueue.com), a Go library that keeps job
 |---|---|---|
 | users | id, google_sub (uk, nullable), email (uk), password_hash (self-host admin) | sign-in |
 | workspaces | id, owner_id → users | billing unit (hosted) |
-| ig_accounts | id, workspace_id, ig_user_id (uk), token_enc, token_expires_at, status, last_subscribed_ok | one row per connected account; `last_subscribed_ok` is the last check that saw it subscribed |
+| ig_accounts | id, workspace_id, ig_user_id (uk), username, picture_url, token_enc, token_expires_at, status, last_subscribed_ok, connected_at | one row per connected account; `last_subscribed_ok` is the last check that saw it subscribed |
 | workflows | id, ig_account_id, media_id, draft_steps (jsonb), live_steps (jsonb), keywords, dm_keyword, status (active, paused, unpublished), published_at | one row per reel; **unique (ig_account_id, media_id)** |
 | contacts | id, ig_account_id, ig_user_id, username, window_until, last_run_at | a person per account; **unique (ig_account_id, ig_user_id)**. The person id in a comment (`from.id`) and in a DM (`sender.id`) is the same (observed for 10 of 10 people, §12.1). |
 | comments | comment_id (pk), ig_account_id, media_id, contact_id, text, payload (nulled after 3 days), commented_at (Meta's timestamp), received_at, outcome (matched, repeat, repeat_moved, repeat_resent, no_workflow, own, no_keyword) | every comment; the ledger's first row |
@@ -212,6 +212,10 @@ The job queue is **River** (https://riverqueue.com), a Go library that keeps job
 | message_dedup | mid (pk), seen_at, routed_at | taps and DMs; `routed_at` is set by the route job (T2), so a replayed job changes nothing; deleted after 48 h. Separate from `comments` because comments are kept 14 days and messaging keys only 48 h. |
 | rate_buckets | (ig_account_id, limit_kind) pk, rate, ceiling, next_slot, paused_until, backoff_level, busy_clean_hours, hour_started_at, hour_released, hour_backlog_left, hour_throttled, ramp_hold_until | limit_kind `all` is the account-wide pause; the `hour_*` columns are the dispatcher's bookkeeping for the current hour (the ramp, §8.6), `ramp_hold_until` is the end of the 24 h hold after a throttle. Six rows are created when an account connects. |
 | dead_letters | id, payload, error, received_at | webhook entries that could not be stored; 14 days |
+| sessions | id (pk, the `mc_session` cookie), user_id → users, workspace_id → workspaces, csrf, created_at, last_seen_at | admin sign-in; idle expiry 7 days; `csrf` is the token every write carries (§9.5) |
+| login_failures | key (`email:…` or `ip:…`), at | the login limit (§9.5); rows older than 15 minutes are deleted |
+| oauth_states | state (pk), session_id → sessions, created_at | Instagram Login `state`: single use, bound to the session that started the connect |
+| deletion_requests | code (pk), ig_account_id (nullable), ig_user_id, status, created_at | Meta data-deletion callbacks; `code` is the confirmation code on the status page (§9.1) |
 | river_job | River's own schema | args carry run_id and attempt |
 
 Run states: Queued, Held, Dispatched, Calling, Waiting, Done, Failed, Expired (§8.5). The step's bucket is read from the step table (§8.4), not stored.
