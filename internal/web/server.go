@@ -66,8 +66,7 @@ func PublicHandler(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", Healthz(d.Pool, d.Draining))
 	mux.Handle("/webhook", ingest.NewHandler(ingest.Config{AppSecret: []byte(d.Cfg.AppSecret), VerifyToken: d.Cfg.VerifyToken}, d.Pool, d.Clock, d.River))
-	// Meta callbacks (Task 12): POST /meta/deauth, POST /meta/delete and
-	// GET /meta/delete/status/{code} are registered here.
+	registerMeta(mux, NewService(d), d)
 	return mux
 }
 

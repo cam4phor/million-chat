@@ -110,27 +110,34 @@ func (svc *Service) Disconnect(ctx context.Context, ws, acct int64) error {
 	if err != nil {
 		return fmt.Errorf("web: disconnect: find account: %w", err)
 	}
+	return svc.closeAccount(ctx, acct, "disconnected")
+}
+
+// closeAccount unpublishes the account's active and paused workflows, clears
+// its token, sets status (disconnected, or deauthorized by Meta) and pauses
+// the `all` bucket until a reconnect (raise-only). Idempotent.
+func (svc *Service) closeAccount(ctx context.Context, acct int64, status string) error {
 	rows, err := svc.d.Pool.Query(ctx, `SELECT id FROM workflows WHERE ig_account_id = $1 AND status IN ('active', 'paused') ORDER BY id`, acct)
 	if err != nil {
-		return fmt.Errorf("web: disconnect: list workflows: %w", err)
+		return fmt.Errorf("web: close account: list workflows: %w", err)
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 	if err != nil {
-		return fmt.Errorf("web: disconnect: list workflows: %w", err)
+		return fmt.Errorf("web: close account: list workflows: %w", err)
 	}
 	for _, id := range ids {
 		if err := engine.Unpublish(ctx, svc.d.Pool, svc.d.Clock, id); err != nil {
-			return fmt.Errorf("web: disconnect: unpublish workflow %d: %w", id, err)
+			return fmt.Errorf("web: close account: unpublish workflow %d: %w", id, err)
 		}
 	}
 	now := svc.d.Clock.Now()
 	return store.InTx(ctx, svc.d.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE ig_accounts SET token_enc = NULL, token_expires_at = NULL, status = 'disconnected' WHERE id = $1`, acct); err != nil {
-			return fmt.Errorf("web: disconnect: clear token: %w", err)
+		if _, err := tx.Exec(ctx, `UPDATE ig_accounts SET token_enc = NULL, token_expires_at = NULL, status = $2 WHERE id = $1`, acct, status); err != nil {
+			return fmt.Errorf("web: close account: clear token: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE rate_buckets SET paused_until = GREATEST(COALESCE(paused_until, $2), $2)
 			WHERE ig_account_id = $1 AND limit_kind = 'all'`, acct, now.Add(store.AccountPauseUntilReconnect)); err != nil {
-			return fmt.Errorf("web: disconnect: pause account: %w", err)
+			return fmt.Errorf("web: close account: pause account: %w", err)
 		}
 		return nil
 	})

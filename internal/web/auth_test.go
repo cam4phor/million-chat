@@ -108,11 +108,18 @@ func (e *env) count(t *testing.T, sql string, args ...any) int {
 func TestPublicListener_OnlyPublicRoutes(t *testing.T) {
 	pool := storetest.MigratedDB(t)
 	h := web.PublicHandler(web.Deps{Pool: pool, Clock: clock.NewFake(t0), Cfg: web.Config{AppSecret: "s", VerifyToken: "verify-token"}})
-	for _, p := range []string{"/api/accounts", "/metrics", "/", "/login"} {
+	for _, p := range []string{"/api/accounts", "/metrics", "/", "/login", "/meta", "/meta/", "/meta/other"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("public GET %s = %d, want 404", p, rec.Code)
+		}
+	}
+	for _, p := range []string{"/meta/deauth", "/meta/delete"} { // POST-only
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("public GET %s = %d, want 405", p, rec.Code)
 		}
 	}
 	rec := httptest.NewRecorder()
