@@ -1,6 +1,10 @@
 package engine
 
-import "time"
+import (
+	"time"
+
+	"github.com/million-chat/mc/internal/store"
+)
 
 // Rates and timings from design §3.2 and §8.6. They are variables so that
 // internal/limits can install values from limits.yaml (design §9.4) once at
@@ -44,7 +48,7 @@ const (
 
 	// Code 190 pauses the account until the token is refreshed or the
 	// account reconnected; "until" is this far ahead.
-	AccountPauseUntilReconnect = 100 * 365 * 24 * time.Hour
+	AccountPauseUntilReconnect = store.AccountPauseUntilReconnect
 
 	// R45: T4b runs on the job context without its cancel, bounded by this.
 	FinishTimeout = 10 * time.Second

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+
+	"github.com/million-chat/mc/internal/secret"
 )
 
 // config is the whole of `mc run`'s settings. It comes from the environment
@@ -12,6 +14,7 @@ type config struct {
 	DatabaseURL string
 	AppSecret   string
 	VerifyToken string
+	TokenKey    []byte // MC_TOKEN_KEY, base64 of 32 bytes: encrypts stored Instagram tokens (design §9.5)
 	StepWorkers int    // MC_STEP_WORKERS, default 200 (design §3.2)
 	Addr        string // MC_ADDR, default :8080
 	DBMaxConns  int    // MC_DB_MAX_CONNS, default 40
@@ -37,6 +40,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 		if v.val == "" {
 			errs = append(errs, fmt.Errorf("%s is not set", v.name))
 		}
+	}
+	if k := getenv("MC_TOKEN_KEY"); k == "" {
+		errs = append(errs, errors.New("MC_TOKEN_KEY is not set"))
+	} else if key, err := secret.ParseKey(k); err != nil {
+		errs = append(errs, errors.New("MC_TOKEN_KEY must be base64 of exactly 32 bytes"))
+	} else {
+		cfg.TokenKey = key
 	}
 	if s := getenv("MC_STEP_WORKERS"); s != "" {
 		n, err := strconv.Atoi(s)

@@ -13,11 +13,14 @@ import (
 	"github.com/million-chat/mc/internal/store/storetest"
 )
 
+// testTokenKey is base64 of 32 bytes, for configs that need MC_TOKEN_KEY.
+const testTokenKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
 func TestLoadConfig_Defaults(t *testing.T) {
 	cfg, err := loadConfig(env(map[string]string{
-		"DATABASE_URL": "postgres://u:p@h/db", "MC_APP_SECRET": "s3cret-value", "MC_VERIFY_TOKEN": "v3rify-value",
+		"DATABASE_URL": "postgres://u:p@h/db", "MC_APP_SECRET": "s3cret-value", "MC_VERIFY_TOKEN": "v3rify-value", "MC_TOKEN_KEY": testTokenKey,
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +32,7 @@ func TestLoadConfig_Defaults(t *testing.T) {
 
 func TestLoadConfig_Overrides(t *testing.T) {
 	cfg, err := loadConfig(env(map[string]string{
-		"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_STEP_WORKERS": "50", "MC_ADDR": ":9999",
+		"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_STEP_WORKERS": "50", "MC_ADDR": ":9999",
 	}))
 	if err != nil || cfg.StepWorkers != 50 || cfg.Addr != ":9999" {
 		t.Fatalf("cfg = %+v, err = %v", cfg, err)
@@ -39,8 +42,8 @@ func TestLoadConfig_Overrides(t *testing.T) {
 // A missing or bad setting is an error that names the variable and never
 // repeats a value.
 func TestLoadConfig_Errors(t *testing.T) {
-	full := map[string]string{"DATABASE_URL": "postgres://u:hunter2@h/db", "MC_APP_SECRET": "topsecret", "MC_VERIFY_TOKEN": "tok"}
-	for _, name := range []string{"DATABASE_URL", "MC_APP_SECRET", "MC_VERIFY_TOKEN"} {
+	full := map[string]string{"DATABASE_URL": "postgres://u:hunter2@h/db", "MC_APP_SECRET": "topsecret", "MC_VERIFY_TOKEN": "tok", "MC_TOKEN_KEY": testTokenKey}
+	for _, name := range []string{"DATABASE_URL", "MC_APP_SECRET", "MC_VERIFY_TOKEN", "MC_TOKEN_KEY"} {
 		m := map[string]string{}
 		for k, v := range full {
 			if k != name {
@@ -112,7 +115,7 @@ func TestStubMeta_EveryCallErrors(t *testing.T) {
 }
 
 func TestLoadConfig_DBMaxConns(t *testing.T) {
-	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b"}
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey}
 	cfg, err := loadConfig(env(base))
 	if err != nil || cfg.DBMaxConns != 40 {
 		t.Fatalf("default: %+v, %v", cfg, err)
@@ -130,7 +133,7 @@ func TestLoadConfig_DBMaxConns(t *testing.T) {
 }
 
 func TestLoadConfig_LimitsFile(t *testing.T) {
-	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b"}
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey}
 	cfg, err := loadConfig(env(base))
 	if err != nil || cfg.LimitsFile != "" {
 		t.Fatalf("unset: cfg.LimitsFile = %q, err = %v", cfg.LimitsFile, err)
@@ -149,5 +152,26 @@ func TestRun_BadLimitsFileNamesFileNotContent(t *testing.T) {
 	err := run(context.Background(), config{LimitsFile: p})
 	if err == nil || !strings.Contains(err.Error(), p) || strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("err = %v, want it to name %s and not echo the content", err, p)
+	}
+}
+
+func TestLoadConfig_TokenKey(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b"}
+	for _, bad := range []string{"", "c2hvcnQ=", "%%%not-base64%%%"} {
+		m := map[string]string{"MC_TOKEN_KEY": bad}
+		for k, v := range base {
+			m[k] = v
+		}
+		_, err := loadConfig(env(m))
+		if err == nil || !strings.Contains(err.Error(), "MC_TOKEN_KEY") {
+			t.Errorf("MC_TOKEN_KEY=%q: err = %v, want it to name MC_TOKEN_KEY", bad, err)
+		} else if bad != "" && strings.Contains(err.Error(), bad) {
+			t.Errorf("error echoes the key value: %v", err)
+		}
+	}
+	base["MC_TOKEN_KEY"] = testTokenKey
+	cfg, err := loadConfig(env(base))
+	if err != nil || len(cfg.TokenKey) != 32 {
+		t.Fatalf("valid key: %+v, %v", cfg, err)
 	}
 }
