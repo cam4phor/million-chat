@@ -96,7 +96,7 @@ func (w *RouteWorker) routeComment(ctx context.Context, tx pgx.Tx, a ingest.Rout
 	var keywords []string
 	var liveSteps []model.StepSpec
 	err := tx.QueryRow(ctx, `SELECT id, status, keywords, live_steps FROM workflows
-		WHERE ig_account_id = $1 AND media_id = $2`, acctID, mediaID).Scan(&wfID, &status, &keywords, &liveSteps)
+		WHERE ig_account_id = $1 AND media_id = $2 FOR SHARE`, acctID, mediaID).Scan(&wfID, &status, &keywords, &liveSteps)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && status == "unpublished") {
 		return setOutcome("no_workflow")
 	}
@@ -333,7 +333,7 @@ func (w *RouteWorker) routePickerTap(ctx context.Context, tx pgx.Tx, ev event, p
 	var acctID int64
 	var status string
 	var steps []model.StepSpec
-	err := tx.QueryRow(ctx, `SELECT ig_account_id, status, live_steps FROM workflows WHERE id = $1`, wfID).
+	err := tx.QueryRow(ctx, `SELECT ig_account_id, status, live_steps FROM workflows WHERE id = $1 FOR SHARE`, wfID).
 		Scan(&acctID, &status, &steps)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (acctID != ev.acctID || status != "active")) {
 		slog.Info("route: picker tap rejected", "workflow", wfID, "account", ev.acctID)
@@ -359,7 +359,7 @@ func (w *RouteWorker) routeDM(ctx context.Context, tx pgx.Tx, ev event, text str
 	}
 	rows, err := tx.Query(ctx, `SELECT id, dm_keyword, live_steps FROM workflows
 		WHERE ig_account_id = $1 AND status = 'active' AND dm_keyword <> ''
-		ORDER BY published_at DESC NULLS LAST, id DESC`, ev.acctID)
+		ORDER BY published_at DESC NULLS LAST, id DESC FOR SHARE`, ev.acctID)
 	if err != nil {
 		return fmt.Errorf("route: dm workflows: %w", err)
 	}

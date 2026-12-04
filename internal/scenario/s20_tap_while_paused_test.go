@@ -3,6 +3,7 @@ package scenario
 import (
 	"testing"
 
+	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/model"
 )
 
@@ -15,7 +16,9 @@ func TestS20_TapWhilePaused(t *testing.T) {
 	w.Comment(acct, media, "ann", "link")
 	run := w.RunOf(wf, "ann")
 	w.sentWaiting(run.ID, model.StepGreeting)
-	w.exec(`UPDATE workflows SET status = 'paused' WHERE id = $1`, wf) // Pause lands in Task 11
+	if err := engine.Pause(w.Ctx, w.Pool, w.Clock, wf); err != nil {
+		t.Fatal(err)
+	}
 
 	w.Tap(acct, "ann", w.Payload(run.ID, model.StepGreeting))
 	after := w.RunOf(wf, "ann")

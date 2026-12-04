@@ -167,7 +167,7 @@ func Begin(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, args StepAr
 		}
 
 		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM workflows WHERE id = $1`, r.WorkflowID).Scan(&status); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT status FROM workflows WHERE id = $1 FOR SHARE`, r.WorkflowID).Scan(&status); err != nil {
 			return fmt.Errorf("step: workflow %d: %w", r.WorkflowID, err)
 		}
 		switch status {
@@ -218,8 +218,28 @@ func Finish(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, c *Call, o
 			return err
 		}
 		r.ContactIGUserID, r.CommentedAt, r.GreetingSentFrom = c.Run.ContactIGUserID, c.Run.CommentedAt, c.Run.GreetingSentFrom
-		return Apply(ctx, tx, clk, r, o)
+		if err := Apply(ctx, tx, clk, r, o); err != nil {
+			return err
+		}
+		return expireIfUnpublished(ctx, tx, r)
 	})
+}
+
+// expireIfUnpublished ends a run that Apply left alive when its workflow was
+// unpublished during the call (R36): the call's row is already written.
+func expireIfUnpublished(ctx context.Context, tx pgx.Tx, r *model.Run) error {
+	switch r.State {
+	case model.StateDone, model.StateFailed, model.StateExpired:
+		return nil
+	}
+	var status string
+	if err := tx.QueryRow(ctx, `SELECT status FROM workflows WHERE id = $1 FOR SHARE`, r.WorkflowID).Scan(&status); err != nil {
+		return fmt.Errorf("step: workflow %d: %w", r.WorkflowID, err)
+	}
+	if status != "unpublished" {
+		return nil
+	}
+	return expire(ctx, tx, r, "unpublish")
 }
 
 // LoadTargets fills r's ContactIGUserID and CommentedAt (R23) and returns the

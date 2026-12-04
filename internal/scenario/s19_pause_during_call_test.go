@@ -3,6 +3,7 @@ package scenario
 import (
 	"testing"
 
+	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/model"
 )
 
@@ -12,7 +13,9 @@ func TestS19_PauseDuringCall(t *testing.T) {
 	w, _, wf := dmGreetingSetup(t) // a DM greeting has no button, so the run moves on
 	run := w.RunOf(wf, "ann")
 	finish := w.StartStep(run.ID)
-	w.exec(`UPDATE workflows SET status = 'paused' WHERE id = $1`, wf) // Pause lands in Task 11
+	if err := engine.Pause(w.Ctx, w.Pool, w.Clock, wf); err != nil {
+		t.Fatal(err)
+	}
 	finish()
 
 	got := w.RunOf(wf, "ann")

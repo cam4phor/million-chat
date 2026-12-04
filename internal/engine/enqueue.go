@@ -18,6 +18,10 @@ import (
 // first checks the bucket: if the next free slot is after the deadline, the
 // step's last-column rule applies at once. created_at is never changed.
 //
+// The status read is FOR SHARE (R36): it waits for a Pause, Resume or
+// Unpublish in progress. An unpublished workflow ends the run Expired
+// ('unpublish') instead.
+//
 // The caller holds the run row lock and the transaction; Enqueue writes the
 // run row itself and updates r to match.
 func Enqueue(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, step model.Step) error {
@@ -29,8 +33,11 @@ func Enqueue(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, step
 			return fmt.Errorf("enqueue: contact %d: %w", r.ContactID, err)
 		}
 		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM workflows WHERE id = $1`, r.WorkflowID).Scan(&status); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT status FROM workflows WHERE id = $1 FOR SHARE`, r.WorkflowID).Scan(&status); err != nil {
 			return fmt.Errorf("enqueue: workflow %d: %w", r.WorkflowID, err)
+		}
+		if status == "unpublished" { // R36: nothing enters a step of an unpublished workflow
+			return expire(ctx, tx, r, "unpublish")
 		}
 		contact := model.Contact{ID: r.ContactID, IGAccountID: r.IGAccountID, WindowUntil: windowUntil}
 
