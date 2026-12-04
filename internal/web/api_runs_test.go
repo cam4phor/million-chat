@@ -282,7 +282,8 @@ func TestQueues(t *testing.T) {
 	a.seedRun(t, wf, "dee", "Queued", "link", "send_api", t0)
 	a.seedRun(t, wf, "eve", "Waiting", "greeting", "private_reply", t0)
 	a.exec(t, `INSERT INTO run_steps (run_id, step, attempt, state, done_at) VALUES
-		($1, 'greeting', 1, 'sent', $2), ($1, 'link', 1, 'sent', $3), ($1, 'follow_check', 1, 'failed', $2), ($1, 'follow_ask', 1, 'sent', $4)`,
+		($1, 'greeting', 1, 'sent', $2), ($1, 'link', 1, 'sent', $3), ($1, 'follow_check', 1, 'failed', $2), ($1, 'follow_ask', 1, 'sent', $4),
+		($1, 'follow_check', 2, 'sent', $2), ($1, 'delivery_check', 1, 'sent', $2)`, // reads, not sends
 		r1, t0.Add(-30*time.Minute), t0.Add(-59*time.Minute), t0.Add(-2*time.Hour))
 	a.exec(t, `INSERT INTO run_events (run_id, step, attempt, kind, code, at) VALUES
 		($1, 'greeting', 1, 'throttle', 4, $2), ($1, 'greeting', 1, 'throttle', 4, $3), ($1, 'link', 1, 'throttle', 4, $4), ($1, 'greeting', 1, 'retry', 1, $4)`,

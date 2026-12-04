@@ -710,7 +710,8 @@ type Queue struct {
 //   - greeting rate and ceiling: the private_reply bucket;
 //   - last throttle: the newest throttle event on a greeting (run_events has
 //     no limit_kind; a greeting sent as a DM is rare);
-//   - sent in the last hour: run_steps rows recorded sent;
+//   - sent in the last hour: run_steps rows recorded sent on a step that
+//     sends a message (the follow and delivery checks are reads);
 //   - webhook_ok: last_subscribed_ok within 2 h;
 //   - paused_until: a future pause on the account's all or private_reply row.
 func (svc *Service) Queues(ctx context.Context, ws int64) ([]Queue, error) {
@@ -724,7 +725,8 @@ func (svc *Service) Queues(ctx context.Context, ws int64) ([]Queue, error) {
 			(SELECT max(e.at) FROM run_events e JOIN runs r ON r.id = e.run_id
 				WHERE r.ig_account_id = a.id AND e.kind = 'throttle' AND e.step = 'greeting'),
 			(SELECT count(*) FROM run_steps s JOIN runs r ON r.id = s.run_id
-				WHERE r.ig_account_id = a.id AND s.state = 'sent' AND s.done_at > $3),
+				WHERE r.ig_account_id = a.id AND s.state = 'sent' AND s.done_at > $3
+				AND s.step IN ('public_reply', 'greeting', 'follow_ask', 'link')),
 			(SELECT max(p.paused_until) FROM rate_buckets p WHERE p.ig_account_id = a.id
 				AND p.limit_kind IN ('all', 'private_reply') AND p.paused_until > $2)
 		FROM ig_accounts a
