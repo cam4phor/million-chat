@@ -16,14 +16,20 @@ import (
 // r is in Calling. Every outcome first writes the step's run_steps row at the
 // current attempt (R25d), then changes the run. Throttle, PauseAccount, Retry
 // and Check also write a run_events row, which keeps every code even when one
-// attempt is throttled twice. A Retry on attempt MaxRetries+1 becomes Fail with
-// the call's code. Uncertain and Fail end the run, except on the best-effort
+// attempt is throttled twice. A Retry after MaxRetries retries of this step
+// becomes Fail with the call's code (R46). Uncertain and Fail end the run, except on the best-effort
 // public reply, which moves on (R44).
 func Apply(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, o model.Outcome) error {
 	now := clk.Now()
 	rec := func(state string) error { return record(ctx, tx, r, r.Step, state, o, now) }
-	if o.Kind == "Retry" && r.Attempt >= MaxRetries+1 {
-		o.Kind = "Fail"
+	if o.Kind == "Retry" {
+		n, err := stepRetries(ctx, tx, r)
+		if err != nil {
+			return err
+		}
+		if n >= MaxRetries {
+			o.Kind = "Fail"
+		}
 	}
 	if kind, ok := eventKinds[o.Kind]; ok {
 		if err := event(ctx, tx, r, kind, o, now); err != nil {
@@ -230,6 +236,26 @@ func retryBackoff(attempt int) time.Duration {
 		d *= 2
 	}
 	return min(d, RetryBackoffMax)
+}
+
+// stepRetries counts the retries of r's current step since the run last
+// entered it (R46). Nothing stores when a step was entered, but a Retry is the
+// only outcome that raises attempt and keeps the step, and every other way into
+// a step (a T2 restart or re-send, a tap, a DM, ResendGreeting) also raises
+// attempt without a retry row at the attempt it leaves. So the step's retries
+// are the retry rows at attempts r.Attempt−1, r.Attempt−2, … with no gap.
+func stepRetries(ctx context.Context, tx pgx.Tx, r *model.Run) (int, error) {
+	var n int
+	err := tx.QueryRow(ctx, `WITH a AS (
+			SELECT DISTINCT attempt FROM run_events
+			WHERE run_id = $1 AND step = $2 AND kind = 'retry' AND attempt < $3)
+		SELECT count(*) FROM a WHERE attempt > COALESCE(
+			(SELECT max(g) FROM generate_series(1, $3 - 1) g WHERE g NOT IN (SELECT attempt FROM a)), 0)`,
+		r.ID, r.Step, r.Attempt).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("outcome: retries of %s for run %d: %w", r.Step, r.ID, err)
+	}
+	return n, nil
 }
 
 // eventKinds maps the outcomes that leave a run_events row to their kind.
