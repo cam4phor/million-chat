@@ -125,7 +125,7 @@ func QuerySnapshot(ctx context.Context, pool *pgxpool.Pool, now time.Time) (Snap
 	}
 
 	rows, err = pool.Query(ctx, `SELECT id, EXTRACT(EPOCH FROM (token_expires_at - $1::timestamptz))::float8
-		FROM ig_accounts WHERE status = 'active' AND token_expires_at IS NOT NULL`, now)
+		FROM ig_accounts WHERE status IN ('active', 'unsubscribed') AND token_expires_at IS NOT NULL`, now)
 	if err != nil {
 		return s, fmt.Errorf("observe: tokens: %w", err)
 	}

@@ -110,6 +110,9 @@ func replayDeadLetters(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock,
 		prefix = "dry run: "
 	}
 	fmt.Fprintf(out, "%sreplayed %d, skipped %d, failed %d\n", prefix, replayed, skipped, failed)
+	if failed > 0 {
+		return fmt.Errorf("%d dead letter(s) failed", failed)
+	}
 	return nil
 }
 

@@ -57,6 +57,10 @@ func TestClassify(t *testing.T) {
 		{"5xx follow check", model.StepFollowCheck, false, false, http502, "Retry"},
 		{"HTTP 4xx with no Graph code", model.StepLink, true, false, &meta.GraphError{HTTPStatus: 404}, "Fail"},
 		{"any other code 999", model.StepLink, true, false, gerr(999, 0, ""), "Fail"},
+		{"token unusable, nothing sent (link)", model.StepLink, true, false, &meta.NotSentError{Err: errors.New("no token")}, "Fail"},
+		{"token unusable, nothing sent (greeting)", model.StepGreeting, true, false, &meta.NotSentError{Err: errors.New("no token")}, "Fail"},
+		{"token load failed, retryable (link)", model.StepLink, true, false, &meta.NotSentError{Err: errors.New("db"), Retryable: true}, "Retry"},
+		{"token load failed, retryable (greeting)", model.StepGreeting, true, false, &meta.NotSentError{Err: errors.New("db"), Retryable: true}, "Retry"},
 		{"non-Graph error counts as timeout", model.StepLink, true, false, errors.New("connection reset"), "Uncertain"},
 		// R44: Classify keeps describing the call; engine.Apply moves a public
 		// reply on after either.

@@ -3,6 +3,8 @@ package graph
 import (
 	"context"
 	"errors"
+	"fmt"
+	"github.com/million-chat/mc/internal/store"
 	"net/http"
 	"strings"
 	"testing"
@@ -284,6 +286,39 @@ func TestErrors_CutOffBody(t *testing.T) {
 			var ge *meta.GraphError
 			if !errors.As(err, &ge) || *ge != (meta.GraphError{HTTPStatus: status}) {
 				t.Fatalf("err = %#v", err)
+			}
+		})
+	}
+}
+
+type failTok struct{ err error }
+
+func (f failTok) Token(context.Context, int64) (string, string, error) { return "", "", f.err }
+
+// A token that cannot be loaded means no request left: the error says so, so
+// Classify never calls the send delivery-uncertain.
+func TestTokenLoadFailure_IsNotSent(t *testing.T) {
+	cases := []struct {
+		name      string
+		err       error
+		retryable bool
+	}{
+		{"no token", store.ErrNoToken, false},
+		{"unreadable", fmt.Errorf("account 1: %w", store.ErrTokenUnreadable), false},
+		{"db error", errors.New("load account 1: connection refused"), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv, r := newServer(t, okHandler)
+			cl := newClient(srv, nil, 0)
+			cl.ts = failTok{c.err}
+			_, err := cl.SendDM(t.Context(), 1, "U1", meta.Message{Text: "hi"})
+			var ns *meta.NotSentError
+			if !errors.As(err, &ns) || ns.Retryable != c.retryable || !errors.Is(err, c.err) {
+				t.Fatalf("err = %v (%T), want NotSentError retryable=%v wrapping %v", err, err, c.retryable, c.err)
+			}
+			if r.calls != 0 {
+				t.Fatalf("requests = %d, want 0", r.calls)
 			}
 		})
 	}

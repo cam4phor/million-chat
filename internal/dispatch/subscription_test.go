@@ -274,3 +274,80 @@ func TestCheck_HourlyResubscribeBackfills(t *testing.T) {
 		t.Fatalf("last_subscribed_ok = %v, want now", got)
 	}
 }
+
+func setStatus(w *scenario.World, acct int64, status string) {
+	w.T.Helper()
+	if _, err := w.Pool.Exec(w.Ctx, `UPDATE ig_accounts SET status = $2 WHERE id = $1`, acct, status); err != nil {
+		w.T.Fatal(err)
+	}
+}
+
+func statusOf(w *scenario.World, acct int64) string {
+	w.T.Helper()
+	var s string
+	if err := w.Pool.QueryRow(w.Ctx, `SELECT status FROM ig_accounts WHERE id = $1`, acct).Scan(&s); err != nil {
+		w.T.Fatal(err)
+	}
+	return s
+}
+
+// Connect leaves an account unsubscribed when its Subscribe failed; the hourly
+// check retries it and, once subscribed, makes it active.
+func TestCheckSubscriptions_RetriesUnsubscribedAccount(t *testing.T) {
+	w := scenario.New(t)
+	acct := w.Account("acct")
+	setStatus(w, acct, "unsubscribed")
+	w.SetLastSubscribedOK(acct, nil)
+	w.Meta.SetSubscribed(acct, false)
+
+	if err := w.CheckSubscriptions(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(kinds(w, metafake.KindSubscribe)); n != 1 {
+		t.Fatalf("subscribe calls = %d, want 1", n)
+	}
+	if got := statusOf(w, acct); got != "active" {
+		t.Fatalf("status = %q, want active", got)
+	}
+	if w.LastSubscribedOK(acct) == nil {
+		t.Fatal("last_subscribed_ok not set")
+	}
+}
+
+// A failed retry leaves the account unsubscribed for the next hour's check.
+func TestCheckSubscriptions_UnsubscribedStaysWhenSubscribeFails(t *testing.T) {
+	w := scenario.New(t)
+	acct := w.Account("acct")
+	setStatus(w, acct, "unsubscribed")
+	w.Meta.SetSubscribed(acct, false)
+	w.Meta.Script(metafake.KindSubscribe, "", errors.New("meta down"))
+
+	if err := w.CheckSubscriptions(); err == nil {
+		t.Fatal("want the subscribe error")
+	}
+	if got := statusOf(w, acct); got != "unsubscribed" {
+		t.Fatalf("status = %q, want unsubscribed", got)
+	}
+}
+
+// Disconnected, deauthorized and token_expired accounts are never resubscribed.
+func TestCheckSubscriptions_SkipsClosedAccounts(t *testing.T) {
+	for _, status := range []string{"disconnected", "deauthorized", "token_expired", "token_unreadable"} {
+		t.Run(status, func(t *testing.T) {
+			w := scenario.New(t)
+			acct := w.Account("acct")
+			setStatus(w, acct, status)
+			w.Meta.SetSubscribed(acct, false)
+
+			if err := w.CheckSubscriptions(); err != nil {
+				t.Fatal(err)
+			}
+			if n := len(w.Meta.Calls()); n != 0 {
+				t.Fatalf("meta calls = %v, want none", w.Meta.Calls())
+			}
+			if got := statusOf(w, acct); got != status {
+				t.Fatalf("status = %q, want %q", got, status)
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package retention_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -268,5 +269,22 @@ func TestRetention_Batches(t *testing.T) {
 	}
 	if got.MessageDedup != 12001 || got.Statements["message_dedup"] != 3 {
 		t.Fatalf("counts %+v, want 12001 rows in 3 statements", got)
+	}
+}
+
+// One failing rule must not stop the others: a broken table cannot keep
+// personal data past its age (design §4.2, §9.5). The error names the rule.
+func TestRetention_ContinuesAfterFailedRule(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`ALTER TABLE login_failures RENAME TO login_failures_gone`)
+	e.exec(`INSERT INTO dead_letters (payload, error, received_at) VALUES ('{}', 'x', $1)`, e.older(e.lim.DeadLetters))
+	e.runRow(e.contact("u", nil), "Failed", e.older(e.lim.Runs), nil)
+
+	got, err := retention.Run(e.ctx, e.pool, e.clk, e.lim)
+	if err == nil || !strings.Contains(err.Error(), "login_failures") {
+		t.Fatalf("err = %v, want an error naming login_failures", err)
+	}
+	if got.DeadLetters != 1 || got.Runs != 1 || e.count(`SELECT count(*) FROM runs`) != 0 {
+		t.Fatalf("counts %+v: rules after the failed one must still run", got)
 	}
 }

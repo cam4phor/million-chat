@@ -4,6 +4,7 @@ package retention
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -92,12 +93,17 @@ var rules = []rule{
 func Run(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, r limits.Retention) (Counts, error) {
 	now := clk.Now()
 	c := Counts{Statements: map[string]int{}}
+	// A failed rule is logged and joined, and the next rule still runs: one
+	// broken table must not keep other personal data past its age.
+	var errs []error
 	for _, ru := range rules {
 		cutoff := now.Add(-ru.age(r))
 		for {
 			tag, err := pool.Exec(ctx, ru.sql, cutoff, BatchSize)
 			if err != nil {
-				return c, fmt.Errorf("retention: %s: %w", ru.name, err)
+				slog.Error("retention: rule failed", "rule", ru.name, "err", err)
+				errs = append(errs, fmt.Errorf("retention: %s: %w", ru.name, err))
+				break
 			}
 			c.Statements[ru.name]++
 			n := int(tag.RowsAffected())
@@ -111,5 +117,5 @@ func Run(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, r limits.Rete
 		"sessions", c.Sessions, "login_failures", c.LoginFailures, "message_dedup", c.MessageDedup,
 		"dead_letters", c.DeadLetters, "run_events", c.RunEvents, "runs", c.Runs,
 		"comments", c.Comments, "contacts", c.Contacts)
-	return c, nil
+	return c, errors.Join(errs...)
 }

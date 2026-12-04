@@ -17,6 +17,15 @@ func Classify(step model.Step, viaSendAPI, greetingResent bool, err error) model
 	if err == nil {
 		return model.Outcome{Kind: "Next"}
 	}
+	// The token could not be loaded, so no request left: nothing was sent and
+	// the result is known. Never Uncertain (design §4.2 Delivery).
+	var ns *NotSentError
+	if errors.As(err, &ns) {
+		if ns.Retryable {
+			return model.Outcome{Kind: "Retry"}
+		}
+		return model.Outcome{Kind: "Fail"}
+	}
 	var ge *GraphError
 	if !errors.As(err, &ge) {
 		// A transport error never reached Graph: same row as a timeout.

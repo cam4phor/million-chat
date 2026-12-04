@@ -55,8 +55,12 @@ func CheckSubscriptions(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock
 	return errors.Join(append(errs, err)...)
 }
 
+// accountIDs lists the accounts to check: active ones, and unsubscribed ones
+// whose Subscribe failed at connect (the same set RefreshTokens uses). Closed
+// accounts (disconnected, deauthorized, token_expired, token_unreadable) are
+// never resubscribed.
 func accountIDs(ctx context.Context, pool *pgxpool.Pool) ([]int64, error) {
-	rows, err := pool.Query(ctx, `SELECT id FROM ig_accounts WHERE status = 'active' ORDER BY id`)
+	rows, err := pool.Query(ctx, `SELECT id FROM ig_accounts WHERE status IN ('active', 'unsubscribed') ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +100,11 @@ func checkAccount(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, m me
 				return fmt.Errorf("store comment %s: %w", c.ID, err)
 			}
 		}
-		_, err := tx.Exec(ctx, `UPDATE ig_accounts SET last_subscribed_ok = $2 WHERE id = $1`, acct, now)
+		// Subscribed now (or already): an account that connect left
+		// unsubscribed is active again. A status changed meanwhile (a
+		// disconnect) is left alone.
+		_, err := tx.Exec(ctx, `UPDATE ig_accounts SET last_subscribed_ok = $2,
+			status = CASE WHEN status = 'unsubscribed' THEN 'active' ELSE status END WHERE id = $1`, acct, now)
 		return err
 	})
 }

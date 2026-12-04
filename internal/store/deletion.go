@@ -17,11 +17,11 @@ func DeleteContactData(ctx context.Context, tx pgx.Tx, acct int64, igUserID stri
 	if _, err := tx.Exec(ctx, `DELETE FROM comments WHERE ig_account_id = $1 AND (
 		contact_id IN (SELECT id FROM contacts WHERE ig_account_id = $1 AND ig_user_id = $2)
 		OR payload->'from'->>'id' = $2)`, acct, igUserID); err != nil {
-		return fmt.Errorf("store: delete comments of %s: %w", igUserID, err)
+		return fmt.Errorf("store: delete contact comments (account %d): %w", acct, err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM contacts WHERE ig_account_id = $1 AND ig_user_id = $2`,
 		acct, igUserID); err != nil {
-		return fmt.Errorf("store: delete contact %s: %w", igUserID, err)
+		return fmt.Errorf("store: delete contact (account %d): %w", acct, err)
 	}
 	return nil
 }

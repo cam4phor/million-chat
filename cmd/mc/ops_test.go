@@ -82,9 +82,11 @@ func TestReplayDeadLetters(t *testing.T) {
 	e.deadLetter(t, messagingEntry, 49*time.Hour) // too old: kept
 	e.deadLetter(t, `{"id":"nobody","changes":[]}`, time.Hour)
 
+	// The entry for an unknown account fails, so the command reports an error
+	// (exit non-zero) after printing its summary, dry run or not.
 	var out bytes.Buffer
-	if err := replayDeadLetters(ctx, e.pool, e.clk, e.riv, true, &out); err != nil {
-		t.Fatal(err)
+	if err := replayDeadLetters(ctx, e.pool, e.clk, e.riv, true, &out); err == nil {
+		t.Fatal("dry run with a failing entry returned nil, want an error")
 	}
 	if n := e.count(t, `SELECT count(*) FROM dead_letters`); n != 3 {
 		t.Fatalf("dry run left %d dead letters, want 3", n)
@@ -97,8 +99,8 @@ func TestReplayDeadLetters(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := replayDeadLetters(ctx, e.pool, e.clk, e.riv, false, &out); err != nil {
-		t.Fatal(err)
+	if err := replayDeadLetters(ctx, e.pool, e.clk, e.riv, false, &out); err == nil {
+		t.Fatal("replay with a failing entry returned nil, want an error")
 	}
 	if n := e.count(t, `SELECT count(*) FROM comments WHERE comment_id = 'c1'`); n != 1 {
 		t.Fatalf("comment stored %d times, want 1", n)
@@ -125,8 +127,8 @@ func TestReplayDeadLetters(t *testing.T) {
 
 	// A messaging entry under 48 h old is replayed.
 	e.deadLetter(t, strings.ReplaceAll(messagingEntry, "mid1", "mid2"), 47*time.Hour)
-	if err := replayDeadLetters(ctx, e.pool, e.clk, e.riv, false, &out); err != nil {
-		t.Fatal(err)
+	if err := replayDeadLetters(ctx, e.pool, e.clk, e.riv, false, &out); err == nil {
+		t.Fatal("the unknown-account entry still fails, want an error")
 	}
 	if n := e.count(t, `SELECT count(*) FROM message_dedup WHERE mid = 'mid2'`); n != 1 {
 		t.Fatal("a 47 h old messaging entry was not replayed")

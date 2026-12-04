@@ -71,6 +71,19 @@ func (e *GraphError) Error() string {
 	return fmt.Sprintf("meta: code %d subcode %d (http %d): %s", e.Code, e.Subcode, e.HTTPStatus, e.Message)
 }
 
+// NotSentError is a call that never left: the account's token could not be
+// loaded, so no request was made and the outcome is known (not uncertain).
+// Retryable is true for a transient load failure (a database error) and false
+// when the token is missing or unreadable (LoadToken has already paused an
+// account whose token cannot be decrypted).
+type NotSentError struct {
+	Err       error
+	Retryable bool
+}
+
+func (e *NotSentError) Error() string { return "meta: not sent: " + e.Err.Error() }
+func (e *NotSentError) Unwrap() error { return e.Err }
+
 // Accounts is the Instagram Login and account-reading half of the Graph
 // client: OAuth, token refresh, profile and reel listing (design §8.9).
 type Accounts interface {

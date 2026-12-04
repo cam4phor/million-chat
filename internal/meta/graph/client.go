@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/meta"
+	"github.com/million-chat/mc/internal/store"
 )
 
 // maxBody caps how much of a response body is read.
@@ -167,7 +169,11 @@ func (c *Client) exec(ctx context.Context, k call) ([]byte, error) {
 func (c *Client) authed(ctx context.Context, kind, method string, acct int64, url func(igUserID string) string, ctype string, body []byte) ([]byte, error) {
 	igUserID, token, err := c.ts.Token(ctx, acct)
 	if err != nil {
-		return nil, err
+		// No request was made. A missing or unreadable token will not come
+		// back by itself (LoadToken already paused an unreadable one); any
+		// other failure, a database error, is worth a retry.
+		return nil, &meta.NotSentError{Err: err,
+			Retryable: !errors.Is(err, store.ErrNoToken) && !errors.Is(err, store.ErrTokenUnreadable)}
 	}
 	return c.exec(ctx, call{kind: kind, method: method, url: url(igUserID), ctype: ctype, body: body,
 		bearer: token, redact: []string{token}})
