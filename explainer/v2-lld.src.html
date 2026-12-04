@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en" data-register="blueprint">
+<head>
+<title>million-chat v2 LLD, draft 7: the run row records every step</title>
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<style>
+.pkgs { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--s-3); list-style: none; padding: 0; }
+.pkgs li { border-top: 1.5px solid var(--border-bright); padding-top: var(--s-2); }
+.pkgs li.key { border-top-color: var(--accent); }
+.pkgs code { display: block; margin-bottom: var(--s-1); overflow-wrap: anywhere; }
+.links { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s-3); margin-top: var(--s-4); }
+.links a { display: block; border: 1px solid var(--border-bright); border-radius: var(--r-2); padding: var(--s-3) var(--s-4); }
+.links small { display: block; color: var(--text-dim); }
+.next { margin-top: var(--s-4); }
+.path { overflow-wrap: anywhere; }
+.lane-t { fill: var(--text); font-size: 15px; }
+.lane-s { fill: var(--text-dim); font-size: 13px; }
+.ramp { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+.ramp-off { fill: none; stroke: var(--border-bright); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.cut { fill: none; stroke: var(--risk, #c0563b); stroke-width: 2.5; }
+.grid-l { stroke: var(--border); stroke-width: 1; }
+</style>
+</head>
+<body>
+<nav class="ve-toc" aria-label="Sections"><div><a href="#tx">Transactions</a><a href="#steps">Step table</a><a href="#advance">Taps</a><a href="#scen">Scenarios</a><a href="#rate">Rate</a><a href="#errors">Errors</a><a href="#data">Data</a><a href="#diagrams">Diagrams</a></div><span class="pos"></span></nav>
+<main>
+  <header>
+    <p class="eyebrow">million-chat v2 · low-level design · draft 7, frozen for the build · 4 Dec 2026 · Go · no code yet</p>
+    <h1>The run row is the only record of a step; Meta is called only after a fresh check</h1>
+    <p class="lead">Ingest stores the webhook. A route job turns it into a run. The dispatcher releases due runs per account. A step job checks, calls Meta once, and records the result. <b>Edge cases found from now on become scenarios and tests, not review rounds.</b></p>
+    <p class="meta">Decided: Go · Postgres 17 · River jobs as wake-up signals · one step table · a tap proves delivery · pause = Held · only private replies are retried</p>
+  </header>
+
+  <figure class="ve-steps" id="tx">
+    <ve-flow label="T1 ingest stores the comment and a route job. T2 the route job creates the run and enqueues its first step. T3 the dispatcher releases due runs at each bucket's rate. T4a checks and marks Calling, then the step job calls Meta, then T4b records the outcome.">
+      <ve-node id="meta" at="1 1" sub="signed webhook" data-s="0 1">Meta</ve-node>
+      <ve-node id="ing" at="2 1" sub="T1" data-s="0 1">ingest</ve-node>
+      <ve-node id="pg" at="3 1" shape="db" sub="comments, runs" data-s="0 1 2 3 4">Postgres</ve-node>
+      <ve-node id="rt" at="3 2" sub="T2" data-s="0 2">route job</ve-node>
+      <ve-node id="dp" at="4 1" sub="T3, every 1 s" data-s="0 3">dispatcher</ve-node>
+      <ve-node id="st" at="1 2" sub="T4a → T4b" key data-s="0 4">step job</ve-node>
+      <ve-node id="gr" at="1 3" sub="per account" data-s="0 4">Graph API</ve-node>
+      <ve-edge from="meta" to="ing" label="POST" data-s="0 1"/>
+      <ve-edge from="ing" to="pg" label="insert, 200" hot data-s="0 1"/>
+      <ve-edge from="rt" to="pg" label="run + step" hot data-s="0 2"/>
+      <ve-edge from="dp" to="pg" label="releases" data-s="0 3"/>
+      <ve-edge from="st" to="gr" label="one call" hot data-s="0 4"/>
+    </ve-flow>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/4">T1: verify the signature, drop echoes of our own messages, insert the comment (its id is the dedup), add a route job, commit, then answer 200.</li>
+        <li data-n="2/4">T2: upsert the person, match the reel by account and media id only, create the run, and enqueue its first step. A paused reel's runs go to Held.</li>
+        <li data-n="3/4">T3: once a second, on one replica (advisory lock), release each account's due runs at its bucket's rate, oldest first.</li>
+        <li data-n="4/4">T4a: is the deadline ahead, the reel live, the person there, the account unpaused? Then Calling, one Meta call, and T4b records the outcome only if the run is still Calling on this attempt.</li>
+      </ol>
+      <button data-go="-1" aria-label="Previous step">‹</button>
+      <button data-play aria-label="Play">Play</button>
+      <input type="range" aria-label="Step">
+      <button data-go="1" aria-label="Next step">›</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Only a run in Calling can have an unknown result, and only a private reply is retried after one: Meta refuses a second private reply to the same comment.</figcaption>
+  </figure>
+
+  <section id="steps">
+    <p class="ve-label caps">Step table</p>
+    <h2>One table holds every deadline and every "no room" rule</h2>
+    <div class="ve-table"><table>
+      <thead><tr><th>Step</th><th>Bucket</th><th>Deadline</th><th>Waits for tap</th><th>No slot in time, or deadline passed</th></tr></thead>
+      <tbody>
+        <tr><td>Greeting, window closed</td><td><code>private_reply</code></td><td>comment + 6.5 days</td><td>yes</td><td><span class="chip neutral">waits; then Expired</span></td></tr>
+        <tr><td>Greeting, window open</td><td><code>send_api</code></td><td>window</td><td>no</td><td><span class="chip warn">back to private-reply line</span></td></tr>
+        <tr><td>Public reply</td><td><code>comment_reply</code></td><td>due + 60 s</td><td>no</td><td><span class="chip ok">skipped, run continues</span></td></tr>
+        <tr><td>Follow check</td><td><code>profile_read</code></td><td>due + 5 s</td><td>no</td><td><span class="chip ok">follow ask instead</span></td></tr>
+        <tr><td>Follow ask</td><td><code>send_api</code></td><td>window</td><td>yes</td><td><span class="chip neutral">Expired</span></td></tr>
+        <tr><td>Link</td><td><code>send_api</code></td><td>window</td><td>no</td><td><span class="chip neutral">Expired</span></td></tr>
+        <tr><td>Waiting for a tap</td><td>—</td><td>button + 7 days</td><td>—</td><td><span class="chip neutral">Expired</span></td></tr>
+      </tbody>
+    </table></div>
+    <p class="next">Every move to a step goes through <code>enqueue(run)</code>: it reads this table, then sets <b>Held</b> if the workflow is paused, <b>Queued</b> otherwise. The dispatcher never sees Held runs.</p>
+  </section>
+
+  <section id="advance">
+    <p class="ve-label caps">Taps and DMs</p>
+    <h2>A tap proves its step was delivered</h2>
+    <div class="ve-table"><table>
+      <thead><tr><th>Event and run</th><th>Effect</th></tr></thead>
+      <tbody>
+        <tr><td>Tap for the run's current step, in any state but Done (and not expired by unpublish)</td><td><span class="chip ok">step sent → next step</span> attempt + 1, so a late T4b does nothing</td></tr>
+        <tr><td>DM keyword, greeting still in line, window now open</td><td><span class="chip ok">greeting goes as a DM</span> no button</td></tr>
+        <tr><td>DM keyword, run waiting on a step</td><td><span class="chip ok">counts as the answer</span></td></tr>
+        <tr><td>DM keyword, run failed or expired before the link, or no run</td><td><span class="chip warn">new attempt after the greeting</span></td></tr>
+        <tr><td>Anything else: old button, second tap, DM during a call, unpublished reel</td><td><span class="chip neutral">no change, logged</span></td></tr>
+      </tbody>
+    </table></div>
+    <p class="next">The button payload carries only <code>run_id</code> and <code>step</code>. Meta signs the webhook and only delivers taps on buttons it sent, so no token is needed.</p>
+  </section>
+
+  <section id="scen">
+    <p class="ve-label caps">Scenarios</p>
+    <h2>34 timelines pass on paper; each becomes a test</h2>
+    <div class="ve-table"><table>
+      <thead><tr><th>Group</th><th>Timelines</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>Normal path</td><td>S1–S4: follows, not following, no slot for the check, public reply full</td><td><span class="chip ok">4 pass</span></td></tr>
+        <tr><td>Taps and retries</td><td>S5–S9: tap mid-call, delivered greeting retried, refusal text missed, double tap, old button</td><td><span class="chip ok">5 pass</span></td></tr>
+        <tr><td>Window and DMs</td><td>S10–S14, S31–S33: DM in backlog, uncertain DM greeting, window closes, open window on another reel, lost DM greeting checked and re-sent once</td><td><span class="chip ok">8 pass</span></td></tr>
+        <tr><td>Repeat comments</td><td>S15–S17, S34: while active, after expiry, after Done, greeting re-sent once after 1 h</td><td><span class="chip ok">4 pass</span></td></tr>
+        <tr><td>Pause and unpublish</td><td>S18–S22: comments while paused, pause mid-call, tap while paused, long pause, unpublish</td><td><span class="chip ok">5 pass</span></td></tr>
+        <tr><td>Operations</td><td>S23–S30: throttle isolation, two dispatchers, picker, echoes, outage backfill, lost taps, worker death, data deletion</td><td><span class="chip ok">8 pass</span></td></tr>
+      </tbody>
+    </table></div>
+    <p class="next">The full list with each expected result is on the <a href="scenarios.html">scenarios page</a> (§8.9 of the design). A new edge case found during the build becomes row S35 and a test.</p>
+  </section>
+
+  <section id="rate">
+    <p class="ve-label caps">Rate</p>
+    <h2>The greeting rate climbs only on busy, throttle-free hours</h2>
+    <figure>
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 640 230" aria-label="Greeting rate starts at 200 per hour, rises 50 per hour after every 24 busy throttle-free hours, halves on a throttle, and never passes 750 per hour.">
+        <path class="grid-l" d="M60 40H600M60 190H600"/>
+        <text class="lane-s" x="8" y="44">750/h</text><text class="lane-s" x="8" y="194">200/h</text>
+        <path class="ramp" d="M60 190H130V176H200V162H270V148H340V134H400"/>
+        <path class="cut" d="M400 134V190"/>
+        <path class="ramp" d="M400 190H470V176H540V162H600"/>
+        <path class="ramp-off" d="M60 190H600"/>
+        <text class="lane-t" x="145" y="222">+50/h per 24 busy hours</text>
+        <text class="lane-t" x="410" y="124">throttle: halve, hold 24 h</text>
+        <g class="ve-dim is-key"><path class="ext" d="M60 196V222M130 196V222"/><path class="ln" d="M60 218H130M56 222l8-8M126 222l8-8"/></g>
+        <text class="lane-s" x="440" y="212">idle account: stays at 200/h</text>
+      </svg></div>
+      <figcaption><span class="fig-n"></span>A busy hour is one where the bucket released at its full rate with backlog left over. An idle account never climbs untested.</figcaption>
+    </figure>
+    <div class="ve-table"><table>
+      <thead><tr><th>Bucket</th><th>Rate</th><th>Used by</th></tr></thead>
+      <tbody>
+        <tr><td><code>private_reply</code></td><td class="num">200/h → ≤ 750/h</td><td>greeting, window closed</td></tr>
+        <tr><td><code>send_api</code></td><td class="num">100/s</td><td>greeting in an open window, follow ask, link, reel picker</td></tr>
+        <tr><td><code>comment_reply</code></td><td class="num">80/h</td><td>public reply, best-effort</td></tr>
+        <tr><td><code>profile_read</code></td><td class="num">200/h</td><td>follow check</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="errors">
+    <p class="ve-label caps">Errors</p>
+    <h2>Retry only where Meta refuses duplicates</h2>
+    <div class="ve-table"><table>
+      <thead><tr><th>Meta code</th><th>Meaning</th><th>Outcome</th></tr></thead>
+      <tbody>
+        <tr><td class="num">4, 17, 32, 613, 80002</td><td>throttle</td><td><span class="chip warn">pause bucket 90 s → 600 s; greeting rate halves</span></td></tr>
+        <tr><td class="num">-1 "already has a reply"</td><td>greeting was delivered before</td><td><span class="chip ok">count as sent</span></td></tr>
+        <tr><td class="num">100 / 2534001, 2534014</td><td>conversation deleted, user not found</td><td><span class="chip risk">fail this person only</span></td></tr>
+        <tr><td class="num">368</td><td>temporary block</td><td><span class="chip risk">pause account 24 h</span></td></tr>
+        <tr><td class="num">1, 2, 5xx, timeout</td><td>result unknown</td><td><span class="chip ok">private reply: retry</span> <span class="chip warn">Send API: uncertain</span></td></tr>
+      </tbody>
+    </table></div>
+    <p class="next">From the prototype's logs: 2534001 is a per-person error, not a rate refusal; a private reply that returned code 1 had been delivered; Meta refused a second private reply.</p>
+  </section>
+
+  <section id="data">
+    <p class="ve-label caps">Data</p>
+    <h2>Three unique keys keep reels and people apart</h2>
+    <div class="ve-table"><table>
+      <thead><tr><th>Key</th><th>Guarantees</th></tr></thead>
+      <tbody>
+        <tr><td><code>workflows (ig_account_id, media_id)</code></td><td>One workflow per reel; two reels never share one.</td></tr>
+        <tr><td><code>contacts (ig_account_id, ig_user_id)</code></td><td>One person per account; the id is the same in comments and DMs.</td></tr>
+        <tr><td><code>runs (workflow_id, contact_id)</code></td><td>One run per person per reel; a repeat comment restarts it only if it failed before the link.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="diagrams">
+    <p class="ve-label caps">Diagrams</p>
+    <h2>Four Archify diagrams hold the detail</h2>
+    <div class="links">
+      <a href="architecture.html">Architecture →<small>one binary, Postgres, Docker</small></a>
+      <a href="lld-erd.html">Data model →<small>11 tables, every column and key</small></a>
+      <a href="lld-run.html">Run states →<small>8 states, enqueue(), tap proves delivery</small></a>
+      <a href="lld-seq.html">Comment to link →<small>T1 to T4b, 17 messages</small></a>
+      <a href="advance.html">Taps and DMs →<small>six cases, open window, reel picker</small></a>
+      <a href="index.html">Back to the plan →<small>requirements, capacity, builder UI</small></a>
+    </div>
+  </section>
+
+  <section class="sources" aria-label="Sources"><p class="ve-label caps">Sources</p>
+    <p class="path">docs/design.md draft 7 (frozen 4 Dec 2026), §7–§8.9. Review history: docs/review/round-6/consolidated_review_report.md. Platform evidence: docs/review/round-5/platform_evidence.md. River periodic jobs: riverqueue.com/docs/periodic-jobs, read 4 Dec 2026.</p>
+  </section>
+</main>
+</body>
+</html>

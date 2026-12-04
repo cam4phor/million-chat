@@ -1,0 +1,216 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "million-chat v2 (proposed): one Go binary + Postgres in Docker",
+    "output": ".archify/architecture-million-chat-v2-20261204-014452/million-chat-v2.html",
+    "quality_profile": "showcase",
+    "locale": "en"
+  },
+  "layout": {
+    "mode": "grid",
+    "cols": 5
+  },
+  "components": [
+    {
+      "id": "commenter",
+      "type": "external",
+      "label": "Commenter",
+      "sublabel": "comments, taps button",
+      "row": 1,
+      "col": 0
+    },
+    {
+      "id": "meta-hooks",
+      "type": "cloud",
+      "label": "Meta webhooks",
+      "sublabel": "200 within 5 s",
+      "row": 0,
+      "col": 0
+    },
+    {
+      "id": "tunnel",
+      "type": "security",
+      "label": "cloudflared",
+      "sublabel": "public HTTPS",
+      "tag": "container",
+      "row": 0,
+      "col": 1
+    },
+    {
+      "id": "ingest",
+      "type": "backend",
+      "label": "ingest role",
+      "sublabel": "HMAC, insert, then 200",
+      "tag": "no 200 before disk",
+      "emphasis": true,
+      "explanation": "Verifies X-Hub-Signature-256, inserts the raw event with a unique key (entry id + field + comment or message id), and answers 200 only after the commit. If Postgres is down it answers 503 and Meta retries, but unsubscribes the app after 1 hour of failed deliveries.",
+      "row": 0,
+      "col": 2
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "Postgres 17",
+      "sublabel": "events, jobs, automations",
+      "tag": "named volume",
+      "explanation": "One store for everything: raw_events partitioned by day, jobs queue (SKIP LOCKED), automations keyed by (ig_account_id, media_id), contacts, creators with encrypted tokens. Unique (comment_id) stops a second private reply.",
+      "row": 1,
+      "col": 2
+    },
+    {
+      "id": "router",
+      "type": "backend",
+      "label": "router role",
+      "sublabel": "account + reel id to automation",
+      "explanation": "Matches each comment by (ig_account_id, media_id) from the webhook payload, never by caption or keyword alone. A button payload carries automation_id + media_id + comment_id, so a tap always returns to the right reel.",
+      "row": 2,
+      "col": 3
+    },
+    {
+      "id": "sender",
+      "type": "backend",
+      "label": "sender role",
+      "sublabel": "per-creator token buckets",
+      "explanation": "Takes due jobs with SKIP LOCKED. One bucket per creator and per kind: private reply (default 200/h, hard cap 750/h), DM, public reply (sampled). Backs off on 4/17/613/80002 and on 2534001. Serves backlog first in, first out; expires greetings at 6.5 days.",
+      "row": 2,
+      "col": 2
+    },
+    {
+      "id": "graph",
+      "type": "cloud",
+      "label": "Graph API",
+      "sublabel": "per-account limits",
+      "row": 2,
+      "col": 0
+    },
+    {
+      "id": "creator",
+      "type": "external",
+      "label": "Creator",
+      "sublabel": "builds automations",
+      "row": 1,
+      "col": 4
+    },
+    {
+      "id": "web",
+      "type": "frontend",
+      "label": "Builder UI",
+      "sublabel": "reel picker + 4 steps",
+      "row": 1,
+      "col": 3
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Docker Compose on your Mac",
+      "wraps": [
+        "tunnel",
+        "ingest",
+        "pg",
+        "router",
+        "sender",
+        "web"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c-comment",
+      "from": "commenter",
+      "to": "meta-hooks",
+      "label": "comments / taps",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-post",
+      "from": "meta-hooks",
+      "to": "tunnel",
+      "label": "POST /webhook",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-fwd",
+      "from": "tunnel",
+      "to": "ingest",
+      "label": "forwards",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-insert",
+      "from": "ingest",
+      "to": "pg",
+      "label": "insert, dedupe",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-route",
+      "from": "router",
+      "to": "pg",
+      "label": "event to job"
+    },
+    {
+      "id": "c-claim",
+      "from": "sender",
+      "to": "pg",
+      "label": "claims due jobs"
+    },
+    {
+      "id": "c-send",
+      "from": "sender",
+      "to": "graph",
+      "label": "reply / DM",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-dm",
+      "from": "graph",
+      "to": "commenter",
+      "label": "DM + reply",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-build",
+      "from": "creator",
+      "to": "web",
+      "label": "picks reel"
+    },
+    {
+      "id": "c-save",
+      "from": "web",
+      "to": "pg",
+      "label": "saves automation"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Two reels never mix",
+      "items": [
+        "Automation key: (ig_account_id, media_id)",
+        "Button payload carries automation + reel id",
+        "One live automation per reel",
+        "1 login, many IG accounts"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Meta sets the speed",
+      "items": [
+        "750 private replies/h per account (Meta docs)",
+        "Send API 100/s per account (planned)",
+        "7-day window: expire old greetings"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Fits 2 vCPU / 4 GB",
+      "items": [
+        "Peak ~700 events/s, under 1.2 vCPU (estimate)",
+        "RAM ~2.5\u20133 GB with Postgres",
+        "~5 GB disk/day before retention"
+      ]
+    }
+  ]
+}

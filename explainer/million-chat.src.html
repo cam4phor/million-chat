@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en" data-register="blueprint">
+<head>
+<title>million-chat: how a comment becomes a DM</title>
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<style>
+.lane-t { fill: var(--text); font-size: 16px; }
+.lane-s { fill: var(--text-dim); font-size: 14px; }
+.blk { fill: var(--accent-dim); stroke: var(--accent); stroke-width: 1.5; }
+.tick { stroke: var(--text-dim); stroke-width: 1.5; }
+.tapdot { fill: var(--ok); }
+.rail { stroke: var(--border); stroke-width: 1; }
+.pbar { fill: var(--st); opacity: .85; }
+.pbar-t { fill: var(--text); font-size: 14px; text-anchor: start; }
+.mini-t { fill: var(--text-dim); font-size: 14px; text-anchor: start; }
+.next { margin-top: var(--s-4); }
+.maplink { display: inline-block; margin-top: var(--s-3); }
+.path { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<nav class="ve-toc" aria-label="Sections"><div><a href="#path">Path</a><a href="#lanes">Lanes</a><a href="#tap">Taps</a><a href="#brakes">Brakes</a><a href="#pace">Pace</a><a href="#weak">Weak points</a><a href="#map">Map</a></div><span class="pos"></span></nav>
+<main>
+  <header>
+    <p class="eyebrow">million-chat · comment-to-DM · as of 4 Dec 2026</p>
+    <h1>A comment becomes a DM through one file and one loop</h1>
+    <p class="lead">Meta pushes each comment to a receiver on this Mac. The receiver appends it to <code>events.jsonl</code>. <b>One worker loop reads that file and sends everything</b>: the greeting DM, the public reply, and the link.</p>
+    <p class="meta">one test reel · prototype code at commit 3eeef61 · read-only review, nothing was run</p>
+  </header>
+
+  <figure class="ve-steps" id="path">
+    <ve-flow label="Commenter to Meta to Tailscale Funnel to receiver to events.jsonl to worker to server.py to Graph API and back to the commenter as a DM.">
+      <ve-node id="who" at="1 1" sub="comments, taps" data-s="0 1 6" data-ref="who">Commenter</ve-node>
+      <ve-node id="meta" at="2 1" sub="webhooks" data-s="0 1 2">Meta</ve-node>
+      <ve-node id="funnel" at="3 1" sub="public :10000" data-s="0 2">Funnel</ve-node>
+      <ve-node id="recv" at="4 1" sub="127.0.0.1:8790" data-s="0 2 3" data-ref="recv">receiver</ve-node>
+      <ve-node id="ev" at="4 2" shape="db" sub="append-only" data-s="0 3 4" data-ref="ev">events.jsonl</ve-node>
+      <ve-node id="wk" at="3 2" sub="hook_worker.py" key data-s="0 4 5" data-ref="wk">worker</ve-node>
+      <ve-node id="srv" at="2 2" sub="server.py" data-s="0 5" data-ref="srv">sender</ve-node>
+      <ve-node id="graph" at="1 2" sub="v27" data-s="0 5 6">Graph API</ve-node>
+      <ve-edge from="who" to="meta" label="comments" data-s="0 1"/>
+      <ve-edge from="meta" to="funnel" label="POST" data-s="0 2"/>
+      <ve-edge from="funnel" to="recv" label="forwards" data-s="0 2"/>
+      <ve-edge from="recv" to="ev" label="appends" data-s="0 3"/>
+      <ve-edge from="wk" to="ev" label="reads" data-s="0 4"/>
+      <ve-edge from="wk" to="srv" label="send job" hot data-s="0 5"/>
+      <ve-edge from="srv" to="graph" label="HTTPS" hot data-s="0 5"/>
+      <ve-edge from="graph" to="who" label="DM + reply" hot data-s="0 6"/>
+    </ve-flow>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/6">Someone comments on the reel. Meta turns it into a webhook event.</li>
+        <li data-n="2/6">Meta posts to the Tailscale Funnel URL. The Funnel forwards to the receiver, which checks the HMAC signature.</li>
+        <li data-n="3/6">The receiver answers 200, then appends the event to events.jsonl. It never calls Instagram.</li>
+        <li data-n="4/6">The worker reads new lines from its saved byte offset and queues a job for each new person.</li>
+        <li data-n="5/6">The worker hands the job to server.py, which calls the Graph API with the Page token.</li>
+        <li data-n="6/6">The commenter gets a DM with a button and a public reply under the comment.</li>
+      </ol>
+      <button data-go="-1" aria-label="Previous step">‹</button>
+      <button data-play aria-label="Play">Play</button>
+      <input type="range" aria-label="Step">
+      <button data-go="1" aria-label="Next step">›</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Events travel in one direction: from Meta into a file, then from the file out to the Graph API.</figcaption>
+  </figure>
+
+  <section id="lanes">
+    <p class="ve-label caps">Lanes</p>
+    <h2>The worker runs three lanes at three different speeds</h2>
+    <div class="kpis">
+      <div class="kpi"><span class="ve-label">Greetings per batch</span><span class="val"><span data-count="5">5</span></span><span class="ve-label">every 150&nbsp;s</span></div>
+      <div class="kpi"><span class="ve-label">Public reply gap</span><span class="val"><span data-count="45">45</span><span class="unit">s</span></span><span class="ve-label">own queue</span></div>
+      <div class="kpi"><span class="ve-label">Follow asks</span><span class="val"><span data-count="2">2</span><span class="unit">max</span></span><span class="ve-label">then stopped</span></div>
+      <div class="kpi"><span class="ve-label">Reconcile</span><span class="val"><span data-count="30">30</span><span class="unit">min</span></span><span class="ve-label">finds missed people</span></div>
+    </div>
+    <figure>
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 800 300" aria-label="Ten minutes of the three lanes: greeting batches every 150 seconds, a public reply every 45 seconds, taps answered as they arrive.">
+        <line class="rail" x1="150" y1="70" x2="750" y2="70"/>
+        <line class="rail" x1="150" y1="150" x2="750" y2="150"/>
+        <line class="rail" x1="150" y1="230" x2="750" y2="230"/>
+        <text class="lane-t" x="70" y="66">Greeting</text><text class="lane-s" x="64" y="92">DM + button</text>
+        <text class="lane-t" x="70" y="146">Public reply</text><text class="lane-s" x="70" y="166">on comment</text>
+        <text class="lane-t" x="70" y="226">Tap</text><text class="lane-s" x="70" y="246">link or ask</text>
+        <g data-ref="wk">
+          <rect class="blk" x="150" y="56" width="26" height="28" rx="3"/><text class="lane-t" x="163" y="75">5</text>
+          <rect class="blk" x="300" y="56" width="26" height="28" rx="3"/><text class="lane-t" x="313" y="75">5</text>
+          <rect class="blk" x="450" y="56" width="26" height="28" rx="3"/><text class="lane-t" x="463" y="75">5</text>
+          <rect class="blk" x="600" y="56" width="26" height="28" rx="3"/><text class="lane-t" x="613" y="75">5</text>
+        </g>
+        <g class="ve-dim is-key"><path class="ext" d="M150 52V30M300 52V30"/><path class="ln" d="M150 36H300M146 40l8-8M296 40l8-8"/><text x="225" y="30">150 s per batch</text></g>
+        <path class="tick" d="M160 138V162M205 138V162M250 138V162M295 138V162M340 138V162M385 138V162M430 138V162M475 138V162M520 138V162M565 138V162M610 138V162M655 138V162M700 138V162M745 138V162"/>
+        <g class="ve-dim"><path class="ext" d="M160 136V114M205 136V114"/><path class="ln" d="M160 120H205M156 124l8-8M201 124l8-8"/><text x="182" y="114">45 s</text></g>
+        <circle class="tapdot" cx="212" cy="230" r="6"/><circle class="tapdot" cx="236" cy="230" r="6"/><circle class="tapdot" cx="390" cy="230" r="6"/><circle class="tapdot" cx="530" cy="230" r="6"/><circle class="tapdot" cx="555" cy="230" r="6"/><circle class="tapdot" cx="690" cy="230" r="6"/>
+        <text class="lane-s" x="450" y="262">taps jump the queue; any two sends stay ≥ 6 s apart</text>
+        <line class="ve-axis" x1="150" y1="282" x2="750" y2="282"/>
+        <text class="ve-axis-t" x="150" y="298">0</text><text class="ve-axis-t" x="450" y="298">5 min</text><text class="ve-axis-t" x="750" y="298">10 min</text>
+      </svg></div>
+      <figcaption><span class="fig-n"></span>Greetings drain at 5 per 150&nbsp;s (120 per hour). Replies are slower and never block DMs. Taps go first.</figcaption>
+    </figure>
+    <p>Every 30 minutes the worker also reads every comment on the reel. Anyone with no record and no reply from you, still inside Instagram's 7-day window, goes to the front of the greeting queue.</p>
+  </section>
+
+  <section id="tap">
+    <p class="ve-label caps">Taps</p>
+    <h2>A tap gets the link only after a follow check</h2>
+    <figure>
+      <ve-flow label="A tap triggers a follow check. Followers get the link. Others get a follow request, at most twice, then the person is stopped.">
+        <ve-node id="stop" at="2 1" sub="after 2 asks">Stopped</ve-node>
+        <ve-node id="t" at="1 2" sub="SEND_LINK:cid">Tap</ve-node>
+        <ve-node id="chk" at="2 2" sub="follows_me()" key>Follow check</ve-node>
+        <ve-node id="link" at="3 2" sub="status linked">Send link</ve-node>
+        <ve-node id="ask" at="2 3" sub="asks < 2">Ask to follow</ve-node>
+        <ve-edge from="t" to="chk" label="checks"/>
+        <ve-edge from="chk" to="link" label="follows" hot/>
+        <ve-edge from="chk" to="ask" label="not yet"/>
+        <ve-edge from="ask" to="t" label="Following ✅" async/>
+        <ve-edge from="chk" to="stop" label="3rd no"/>
+      </ve-flow>
+      <figcaption><span class="fig-n"></span>The button payload carries the comment id, so each tap finds its person. If the follow check fails 3 times, the link goes out anyway.</figcaption>
+    </figure>
+  </section>
+
+  <section id="brakes">
+    <p class="ve-label caps">Brakes</p>
+    <h2>Each kind of refusal has its own pause, and pauses double</h2>
+    <div class="cases">
+      <div class="case" data-st="warn"><span class="chip warn">rate limit</span><h3>Whole queue pauses</h3>
+        <svg class="ve-mini" viewBox="0 0 240 128" aria-label="Pause 90 seconds, then 180, up to 600">
+          <rect class="pbar" x="10" y="14" width="22" height="24" rx="2"/><text class="mini-t" x="40" y="32">90 s</text>
+          <rect class="pbar" x="10" y="50" width="44" height="24" rx="2"/><text class="mini-t" x="62" y="68">180 s</text>
+          <rect class="pbar" x="10" y="86" width="150" height="24" rx="2"/><text class="mini-t" x="168" y="104">600 s</text>
+        </svg></div>
+      <div class="case" data-st="risk"><span class="chip risk">3 × 2534001</span><h3>Greetings stop</h3>
+        <svg class="ve-mini" viewBox="0 0 240 128" aria-label="Greetings pause 15 minutes, then 30, up to 60; sends drop to single every 45 seconds">
+          <rect class="pbar" x="10" y="14" width="38" height="24" rx="2"/><text class="mini-t" x="56" y="32">15 min</text>
+          <rect class="pbar" x="10" y="50" width="76" height="24" rx="2"/><text class="mini-t" x="94" y="68">30 min</text>
+          <rect class="pbar" x="10" y="86" width="150" height="24" rx="2"/><text class="mini-t" x="168" y="104">60 min</text>
+        </svg></div>
+      <div class="case" data-st="warn"><span class="chip warn">follow-check limit</span><h3>Only taps wait</h3>
+        <svg class="ve-mini" viewBox="0 0 240 128" aria-label="Taps pause 90 seconds up to 600; greetings continue">
+          <rect class="pbar" x="10" y="14" width="22" height="24" rx="2"/><text class="mini-t" x="40" y="32">90 s</text>
+          <rect class="pbar" x="10" y="50" width="150" height="24" rx="2"/><text class="mini-t" x="168" y="68">600 s</text>
+          <text class="mini-t" x="10" y="104">greetings carry on</text>
+        </svg></div>
+      <div class="case" data-st="ok"><span class="chip ok">not found / 5xx</span><h3>One person retries</h3>
+        <svg class="ve-mini" viewBox="0 0 240 128" aria-label="Retry after 2, 4 and 8 minutes, then failed">
+          <rect class="pbar" x="10" y="14" width="30" height="24" rx="2"/><text class="mini-t" x="48" y="32">2 min</text>
+          <rect class="pbar" x="10" y="50" width="60" height="24" rx="2"/><text class="mini-t" x="78" y="68">4 min</text>
+          <rect class="pbar" x="10" y="86" width="120" height="24" rx="2"/><text class="mini-t" x="138" y="104">8 min</text>
+        </svg></div>
+    </div>
+    <p class="next">After 3 refusals in a row, the worker also switches off batching and sends one greeting every 45&nbsp;s. It saves that setting, so a restart keeps it.</p>
+  </section>
+
+  <section id="pace">
+    <p class="ve-label caps">Pace</p>
+    <h2>The live pace matches the hour before the 3 Dec refusals</h2>
+    <figure>
+      <ve-bars unit="/h" max="130" label="Live pace 120 first DMs per hour; 3 Dec stretch before refusals 110 to 130 per hour; braked pace 80 per hour">
+        <ve-bar value="120" hot>Live now</ve-bar>
+        <ve-bar value="130">3 Dec</ve-bar>
+        <ve-bar value="80">Braked</ve-bar>
+      </ve-bars>
+      <figcaption><span class="fig-n"></span>Live: 5 per 150&nbsp;s = 120 per hour. On 3 Dec, 110–130 first DMs in one hour came just before every greeting was refused (bar shows the top of that range). The cause is unconfirmed.</figcaption>
+    </figure>
+    <p>A second effect adds attempts. When the Page token gets a 2534001 refusal, <code>server.py</code> retries the same message with the account token. During a refusal streak, each greeting costs two calls.</p>
+  </section>
+
+  <section id="weak">
+    <p class="ve-label caps">Weak points</p>
+    <h2>Five places where a person can be missed or messaged twice</h2>
+    <div class="ve-table"><table>
+      <thead><tr><th>Risk</th><th>What happens</th><th>Where</th></tr></thead>
+      <tbody>
+        <tr><td><span class="chip risk">double link</span></td><td>The link is sent, then <code>linked</code> is saved only when the job returns. A crash between the two resends the link on the next tap.</td><td class="path"><code>hook_worker.py:301</code>, save at <code>:387</code></td></tr>
+        <tr><td><span class="chip warn">lost event</span></td><td>The receiver answers 200 before it writes the event. Reconcile catches the person within 30&nbsp;min.</td><td class="path"><code>webhook_receiver.py:65–72</code></td></tr>
+        <tr><td><span class="chip warn">text match</span></td><td>Rate limits are recognised from the error text, not from fields.</td><td class="path"><code>hook_worker.py:69</code></td></tr>
+        <tr><td><span class="chip warn">2 calls</span></td><td>A refused Page send is retried with the account token.</td><td class="path"><code>server.py:123–124</code></td></tr>
+        <tr><td><span class="chip ok">log only</span></td><td><code>locals().get("e")</code> never finds <code>e</code>, so an "already sent" case also logs "HOOK_DM sent".</td><td class="path"><code>hook_worker.py:255</code></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="map">
+    <p class="ve-label caps">Map</p>
+    <h2>The full component map shows every file and store</h2>
+    <p>The interactive map, built with Archify, shows the processes on this Mac, the 3 files they write, and 12 cited line ranges. Click a box to see its source.</p>
+    <a class="maplink" href="architecture.html">Open the component map →</a>
+  </section>
+
+  <section class="sources" aria-label="Sources"><p class="ve-label caps">Sources</p>
+    <p><code>reels/million-chat</code> at commit <code>3eeef61</code>: <code>webhook_receiver.py</code>, <code>hook_worker.py</code>, <code>reconcile.py</code>, <code>server.py</code>, <code>service.py:10–17</code>, <code>HANDOFF.md</code> (4 Dec 2026). Live flags come from <code>service.py</code>; the 3 Dec numbers come from <code>HANDOFF.md</code>.</p>
+  </section>
+</main>
+</body>
+</html>

@@ -1,0 +1,184 @@
+{
+ "schema_version": 3,
+ "diagram_type": "lifecycle",
+ "meta": {
+  "title": "One run, draft 7: every step re-enters the line through enqueue()",
+  "output": ".archify/lld-million-chat-d7-20261204-120000/lld-run.html",
+  "quality_profile": "showcase",
+  "locale": "en"
+ },
+ "mainPath": [
+  "queued",
+  "dispatched",
+  "calling",
+  "waiting",
+  "done"
+ ],
+ "states": [
+  {
+   "id": "queued",
+   "type": "start",
+   "label": "Queued",
+   "sublabel": "via enqueue()",
+   "tag": "FIFO"
+  },
+  {
+   "id": "dispatched",
+   "type": "active",
+   "label": "Dispatched",
+   "sublabel": "job inserted",
+   "tag": "dispatcher"
+  },
+  {
+   "id": "calling",
+   "type": "active",
+   "label": "Calling",
+   "sublabel": "one Meta call",
+   "tag": "T4a/T4b"
+  },
+  {
+   "id": "waiting",
+   "type": "waiting",
+   "label": "Waiting",
+   "sublabel": "for a tap",
+   "tag": "7 days"
+  },
+  {
+   "id": "done",
+   "type": "success",
+   "label": "Done",
+   "sublabel": "last step sent"
+  },
+  {
+   "id": "held",
+   "type": "waiting",
+   "label": "Held",
+   "sublabel": "workflow paused",
+   "tag": "place kept"
+  },
+  {
+   "id": "failed",
+   "type": "failure",
+   "label": "Failed",
+   "sublabel": "error or uncertain"
+  },
+  {
+   "id": "expired",
+   "type": "neutral",
+   "label": "Expired",
+   "sublabel": "step deadline passed"
+  }
+ ],
+ "transitions": [
+  {
+   "id": "t2",
+   "from": "queued",
+   "to": "dispatched",
+   "label": "its turn"
+  },
+  {
+   "id": "t3",
+   "from": "dispatched",
+   "to": "calling",
+   "label": "checks pass"
+  },
+  {
+   "id": "t4",
+   "from": "calling",
+   "to": "waiting",
+   "label": "needs tap"
+  },
+  {
+   "id": "t5",
+   "from": "waiting",
+   "to": "done",
+   "label": "last step"
+  },
+  {
+   "id": "t6",
+   "from": "calling",
+   "to": "queued",
+   "label": "next step",
+   "variant": "dashed"
+  },
+  {
+   "id": "t7",
+   "from": "waiting",
+   "to": "queued",
+   "label": "tap: next step",
+   "variant": "dashed"
+  },
+  {
+   "id": "t8",
+   "from": "queued",
+   "to": "held",
+   "label": "paused"
+  },
+  {
+   "id": "t9",
+   "from": "held",
+   "to": "queued",
+   "label": "resume",
+   "variant": "dashed"
+  },
+  {
+   "id": "t10",
+   "from": "calling",
+   "to": "queued",
+   "label": "throttle or private-reply retry",
+   "variant": "security"
+  },
+  {
+   "id": "t11",
+   "from": "calling",
+   "to": "failed",
+   "label": "Send API unknown \u2192 uncertain",
+   "variant": "security"
+  },
+  {
+   "id": "t12",
+   "from": "failed",
+   "to": "queued",
+   "label": "tap on that step",
+   "variant": "dashed"
+  },
+  {
+   "id": "t13",
+   "from": "queued",
+   "to": "expired",
+   "label": "step deadline"
+  },
+  {
+   "id": "t14",
+   "from": "waiting",
+   "to": "expired",
+   "label": "button 7 days"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "A tap proves delivery",
+   "items": [
+    "A tap for the run's current step records it sent and moves on, from any state",
+    "attempt + 1 makes a late T4b do nothing"
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "Retry only where Meta refuses duplicates",
+   "items": [
+    "Private-reply greeting and read calls: Retry",
+    "Every Send API message: uncertain, never resent automatically"
+   ]
+  },
+  {
+   "dot": "emerald",
+   "title": "One step table",
+   "items": [
+    "Bucket, deadline, waits-for-tap and no-slot rule per step",
+    "Dispatcher, T4a and sweeper read only this table"
+   ]
+  }
+ ]
+}

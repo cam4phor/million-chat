@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "million-chat: comment to DM on one Mac",
+    "output": ".archify/architecture-million-chat-20261204-003422/million-chat-architecture.html",
+    "quality_profile": "showcase",
+    "locale": "en",
+    "repository": {
+      "url": "https://localhost/local/million-chat.git",
+      "link_mode": "local-only",
+      "revision": "3eeef6174cd014b9e572d97d7941261a9b46b969"
+    }
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    { "id": "commenter", "type": "external", "label": "Commenter", "sublabel": "comments, taps buttons" },
+    { "id": "meta-hooks", "type": "cloud", "label": "Meta webhooks", "sublabel": "comments + postbacks" },
+    { "id": "funnel", "type": "security", "label": "Tailscale Funnel", "sublabel": "public :10000",
+      "sources": [{ "path": "webhook_receiver.py", "line": 1, "end_line": 7, "label": "only 127.0.0.1; tunnel is public" }] },
+    { "id": "receiver", "type": "backend", "label": "webhook_receiver.py", "sublabel": "127.0.0.1:8790", "tag": "HMAC check",
+      "explanation": "Checks X-Hub-Signature-256 with IG_APP_SECRET, answers 200 first, then appends the event. Never calls Instagram.",
+      "sources": [{ "path": "webhook_receiver.py", "line": 53, "end_line": 73, "label": "do_POST" }] },
+    { "id": "events", "type": "database", "label": "events.jsonl", "sublabel": "append-only log",
+      "sources": [{ "path": "webhook_receiver.py", "line": 70, "end_line": 72, "label": "append" }] },
+    { "id": "worker", "type": "backend", "label": "hook_worker.py", "sublabel": "3 lanes, brakes", "tag": "--live", "emphasis": true,
+      "explanation": "One loop, about once a second: ingest new events, run the public-reply lane, reconcile every 30 min, then take the next ready job (taps first, greetings in batches of 5 every 150 s).",
+      "sources": [
+        { "path": "hook_worker.py", "line": 98, "end_line": 121, "label": "ingest" },
+        { "path": "hook_worker.py", "line": 334, "end_line": 391, "label": "main loop" }
+      ] },
+    { "id": "state", "type": "database", "label": ".hook-state.json", "sublabel": "people, queues, offset",
+      "sources": [{ "path": "hook_worker.py", "line": 66, "end_line": 68, "label": "atomic save" }] },
+    { "id": "reconcile", "type": "backend", "label": "reconcile.py", "sublabel": "every 30 min",
+      "sources": [
+        { "path": "reconcile.py", "line": 17, "end_line": 32, "label": "find_missing" },
+        { "path": "hook_worker.py", "line": 317, "end_line": 325, "label": "run_reconcile" }
+      ] },
+    { "id": "server", "type": "backend", "label": "server.py", "sublabel": "Graph calls, Page token",
+      "explanation": "Every send is a dry run unless confirm=True. DMs use the Page token; a 230/2534001 refusal retries with the account token; a 190 drops the Page token.",
+      "sources": [
+        { "path": "server.py", "line": 21, "end_line": 41, "label": "_call" },
+        { "path": "server.py", "line": 117, "end_line": 131, "label": "_send fallback" }
+      ] },
+    { "id": "usage", "type": "database", "label": "api-usage.log", "sublabel": "usage headers per call",
+      "sources": [{ "path": "server.py", "line": 43, "end_line": 61, "label": "_log_usage" }] },
+    { "id": "graph", "type": "cloud", "label": "Graph API v27", "sublabel": "graph.facebook.com",
+      "sources": [{ "path": "server.py", "line": 18, "label": "BASE" }] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "This Mac · launchd services", "wraps": ["receiver", "events", "worker", "state", "reconcile", "server", "usage"] }
+  ],
+  "connections": [
+    { "id": "c-comment", "from": "commenter", "to": "meta-hooks", "label": "comments / taps", "variant": "emphasis" },
+    { "id": "c-post", "from": "meta-hooks", "to": "funnel", "label": "POST /webhook", "variant": "emphasis" },
+    { "id": "c-forward", "from": "funnel", "to": "receiver", "label": "forwards", "variant": "emphasis" },
+    { "id": "c-append", "from": "receiver", "to": "events", "label": "appends" },
+    { "id": "c-tail", "from": "worker", "to": "events", "label": "reads from offset" },
+    { "id": "c-save", "from": "worker", "to": "state", "label": "saves" },
+    { "id": "c-recon", "from": "worker", "to": "reconcile", "label": "every 30 min", "variant": "dashed" },
+    { "id": "c-read", "from": "reconcile", "to": "server", "label": "reads comments" },
+    { "id": "c-send", "from": "worker", "to": "server", "label": "greet / reply / link", "variant": "emphasis" },
+    { "id": "c-log", "from": "server", "to": "usage", "label": "logs" },
+    { "id": "c-https", "from": "server", "to": "graph", "label": "HTTPS + token", "variant": "emphasis" },
+    { "id": "c-dm", "from": "graph", "to": "commenter", "label": "DM + reply", "variant": "emphasis" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "Three lanes", "items": ["Greeting: private reply + button, 5 per batch every 150 s", "Public reply: own queue, 1 per 45 s", "Tap: follows? link : ask (max 2)"] },
+    { "dot": "amber", "title": "Brakes", "items": ["Rate limit: pause 90 s, doubling to 10 min", "3 refusals (2534001): greetings pause 15 to 60 min, single sends", "Follow-check limit: only taps wait"] },
+    { "dot": "rose", "title": "Known weak points", "items": ["200 is sent before the event is saved", "Crash after a link can resend it", "Limits recognised from error text"] }
+  ]
+}

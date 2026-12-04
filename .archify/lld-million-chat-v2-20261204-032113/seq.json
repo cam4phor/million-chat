@@ -1,0 +1,214 @@
+{
+ "schema_version": 1,
+ "diagram_type": "sequence",
+ "meta": {
+  "title": "Comment to link: every hand-off goes through Postgres",
+  "output": ".archify/lld-million-chat-v2-20261204-032113/lld-seq.html",
+  "quality_profile": "showcase",
+  "locale": "en"
+ },
+ "participants": [
+  {
+   "id": "who",
+   "type": "external",
+   "label": "Commenter"
+  },
+  {
+   "id": "meta",
+   "type": "cloud",
+   "label": "Meta",
+   "sublabel": "webhooks + Graph"
+  },
+  {
+   "id": "ing",
+   "type": "backend",
+   "label": "ingest"
+  },
+  {
+   "id": "pg",
+   "type": "database",
+   "label": "Postgres",
+   "sublabel": "events, runs, jobs"
+  },
+  {
+   "id": "rt",
+   "type": "backend",
+   "label": "router"
+  },
+  {
+   "id": "snd",
+   "type": "backend",
+   "label": "sender"
+  }
+ ],
+ "segments": [
+  {
+   "from": 160,
+   "to": 275,
+   "label": "Comment in"
+  },
+  {
+   "from": 285,
+   "to": 425,
+   "label": "Greeting"
+  },
+  {
+   "from": 435,
+   "to": 515,
+   "label": "Tap in"
+  },
+  {
+   "from": 525,
+   "to": 665,
+   "label": "Link"
+  }
+ ],
+ "messages": [
+  {
+   "id": "m0",
+   "from": "who",
+   "to": "meta",
+   "y": 170,
+   "label": "comments LINK",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m1",
+   "from": "meta",
+   "to": "ing",
+   "y": 200,
+   "label": "POST /webhook",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m2",
+   "from": "ing",
+   "to": "pg",
+   "y": 230,
+   "label": "insert event (dedup)",
+   "variant": "default"
+  },
+  {
+   "id": "m3",
+   "from": "ing",
+   "to": "meta",
+   "y": 260,
+   "label": "200 OK",
+   "variant": "return"
+  },
+  {
+   "id": "m4",
+   "from": "rt",
+   "to": "pg",
+   "y": 290,
+   "label": "claim event, create run, enqueue greet",
+   "variant": "default"
+  },
+  {
+   "id": "m5",
+   "from": "snd",
+   "to": "pg",
+   "y": 320,
+   "label": "claim greet job + token",
+   "variant": "default"
+  },
+  {
+   "id": "m6",
+   "from": "snd",
+   "to": "meta",
+   "y": 350,
+   "label": "private reply + button",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m7",
+   "from": "meta",
+   "to": "who",
+   "y": 380,
+   "label": "DM with button",
+   "variant": "return"
+  },
+  {
+   "id": "m8",
+   "from": "snd",
+   "to": "pg",
+   "y": 410,
+   "label": "run_steps sent, run waiting",
+   "variant": "default"
+  },
+  {
+   "id": "m9",
+   "from": "who",
+   "to": "meta",
+   "y": 440,
+   "label": "taps button",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m10",
+   "from": "meta",
+   "to": "ing",
+   "y": 470,
+   "label": "POST postback",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m11",
+   "from": "ing",
+   "to": "pg",
+   "y": 500,
+   "label": "insert event",
+   "variant": "default"
+  },
+  {
+   "id": "m12",
+   "from": "rt",
+   "to": "pg",
+   "y": 530,
+   "label": "payload ids to run, enqueue link",
+   "variant": "default"
+  },
+  {
+   "id": "m13",
+   "from": "snd",
+   "to": "meta",
+   "y": 560,
+   "label": "follow check (optional)",
+   "variant": "default"
+  },
+  {
+   "id": "m14",
+   "from": "snd",
+   "to": "meta",
+   "y": 590,
+   "label": "send link",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m15",
+   "from": "meta",
+   "to": "who",
+   "y": 620,
+   "label": "link DM",
+   "variant": "return"
+  },
+  {
+   "id": "m16",
+   "from": "snd",
+   "to": "pg",
+   "y": 650,
+   "label": "run done",
+   "variant": "default"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "Ids travel in the button",
+   "items": [
+    "payload = run id + automation id + media id",
+    "The tap finds its run by id, never by text"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en" data-register="blueprint">
+<head>
+<title>million-chat v2: the pod fits, Meta sets the speed</title>
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<style>
+.verdicts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s-4); margin-top: var(--s-5); }
+.verdicts .case p { margin: var(--s-2) 0 0; color: var(--text-dim); }
+.mock { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--s-4); padding: var(--s-4); font-size: var(--t-small); }
+.mock .hd { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--s-3); align-items: center; border-bottom: 1px solid var(--border); padding-bottom: var(--s-3); }
+.mock .thumb { width: 36px; height: 56px; border: 1.5px solid var(--border-bright); border-radius: var(--r-1); background: var(--accent-dim); }
+.mock .reel b { display: block; }
+.mock .reel span { color: var(--text-dim); }
+.mock .push { margin-left: auto; display: flex; gap: var(--s-2); }
+.mock .btn { border: 1px solid var(--border-bright); border-radius: var(--r-1); padding: 2px var(--s-2); }
+.mock .btn.pri { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.mock ol.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
+.mock ol.steps > li { border: 1px solid var(--border-bright); border-radius: var(--r-1); padding: var(--s-2) var(--s-3); }
+.mock .n { font-family: var(--mono); color: var(--accent); margin-right: var(--s-2); }
+.mock .br { margin: var(--s-2) 0 0 var(--s-4); padding-left: var(--s-3); border-left: 1.5px dashed var(--border-bright); }
+.mock .br div + div { margin-top: var(--s-1); }
+.mock .phone { border: 1.5px solid var(--border-bright); border-radius: 18px; padding: var(--s-3); display: grid; gap: var(--s-2); align-content: start; }
+.mock .bub { border-radius: 12px; padding: var(--s-1) var(--s-3); background: var(--surface); border: 1px solid var(--border); }
+.mock .bub.me { background: var(--accent-dim); }
+.mock .ft { grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: var(--s-2); color: var(--text-dim); font-family: var(--mono); }
+.mock .tag { font-family: var(--mono); color: var(--text-dim); }
+@media (max-width: 640px) { .mock { grid-template-columns: 1fr; } }
+.screens { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s-3); padding: 0; list-style: none; counter-reset: sc; }
+.screens li { border-top: 1.5px solid var(--border-bright); padding-top: var(--s-2); }
+.screens b { display: block; }
+.next { margin-top: var(--s-4); }
+.maplink { display: inline-block; margin-top: var(--s-3); }
+.path { overflow-wrap: anywhere; }
+.lane-t { fill: var(--text); font-size: 15px; }
+.lane-s { fill: var(--text-dim); font-size: 13px; }
+.reel { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1.5; }
+.reel.on { fill: var(--accent-dim); stroke: var(--accent); }
+</style>
+</head>
+<body>
+<nav class="ve-toc" aria-label="Sections"><div><a href="#verdict">Verdict</a><a href="#market">Market</a><a href="#reels">Reels</a><a href="#capacity">Capacity</a><a href="#stack">Stack</a><a href="#builder">Builder</a><a href="#steps">Steps</a><a href="#observe">Observe</a><a href="#editions">Editions</a><a href="#decide">Decisions</a></div><span class="pos"></span></nav>
+<main>
+  <header>
+    <p class="eyebrow">million-chat v2 · planning · design draft 7, frozen for the build · 4 Dec 2026 · no code yet</p>
+    <h1>One 2&nbsp;vCPU / 4&nbsp;GB pod fits the work. Meta’s per-account limits set the speed.</h1>
+    <p class="lead">The new system is one Go binary plus Postgres in Docker. At the viral peak it uses <b>at most 1.2 of 2 vCPU and 3 of 4 GB</b> (estimates). The hard limit is Instagram: one account gets at most 750 private replies per hour, so 1M comments only clear in a day when they are spread over 56 or more creators.</p>
+    <p class="meta">3 research agents (market, capacity, UI) · Meta developer docs · vendor help centers · estimates are marked</p>
+  </header>
+
+  <figure id="verdict">
+    <ve-waffle value="13" note="874k never get a DM" label="If one creator gets all 1M comments, about 126k (13%) can get a DM inside Instagram's 7-day private-reply window, even at Meta's full 750 per hour."></ve-waffle>
+    <figcaption><span class="fig-n"></span>One creator, 1M comments: only 13% can be reached in 7&nbsp;days at Meta’s published ceiling (750/h × 168&nbsp;h = 126k). Spread over 1,000 creators, the same 1M clears in 1.3&nbsp;h.</figcaption>
+  </figure>
+
+  <div class="verdicts">
+    <div class="case" data-st="ok"><span class="chip ok">yes</span><h3>Compute fits</h3><p>Peak ≈ 700 webhook events/s needs ≤ 1.2 vCPU and 2.5–3&nbsp;GB with Postgres in the pod (estimate).</p></div>
+    <div class="case" data-st="risk"><span class="chip risk">no</span><h3>1M DMs for one creator</h3><p>Meta caps each account. More pods do not help. The 7-day window expires first.</p></div>
+    <div class="case" data-st="warn"><span class="chip warn">conditional</span><h3>Availability</h3><p>Meta wants a 200 within 5&nbsp;s and unsubscribes the app after 1&nbsp;h of failed deliveries. Restarts must take seconds; the pod needs a watchdog.</p></div>
+  </div>
+
+  <section id="market">
+    <p class="ve-label caps">Market</p>
+    <h2>Customers want DMs that arrive, a reason when they don’t, and flat prices</h2>
+    <div class="ve-table"><table>
+      <thead><tr><th>Tool</th><th>Per-reel</th><th>Follow gate</th><th>Free tier</th><th class="num">Entry paid</th><th>Catch</th></tr></thead>
+      <tbody>
+        <tr><td>ManyChat</td><td>specific / any / next</td><td><span class="chip warn">unreliable</span></td><td>25 contacts/mo</td><td class="num">$17/mo</td><td>billed per active contact; every commenter counts</td></tr>
+        <tr><td>LinkDM</td><td>post, next, all, rewind</td><td>retries 2–4, then sends</td><td>1,000 DMs/mo</td><td class="num">$19/mo</td><td>DM queue and slow-down mode only on top plan</td></tr>
+        <tr><td>CreatorFlow</td><td>per post, rewind</td><td><span class="chip ok">yes</span> paid</td><td>500 DMs/mo</td><td class="num">$15/mo</td><td>flat price; 4 numbered steps</td></tr>
+        <tr><td>Zorcha</td><td>re-run old comments</td><td><span class="chip ok">yes</span> free</td><td>“unlimited”</td><td class="num">$14.99/mo</td><td>8% cut of product sales on free</td></tr>
+        <tr><td>InstantDM</td><td>5 posts free, next post</td><td>yes</td><td>500 DMs/mo</td><td class="num">$9.99/mo</td><td>own caps: 800/h</td></tr>
+        <tr><td>Inrō</td><td>unconfirmed</td><td>unconfirmed</td><td>100 contacts/mo</td><td class="num">€12.99/mo</td><td>stops reaching new people at the cap</td></tr>
+        <tr><td>OpenReply (MIT)</td><td>per post, whole word</td><td>fails open</td><td>self-host</td><td class="num">free</td><td>needs Postgres + Redis; closest open-source rival</td></tr>
+      </tbody>
+    </table></div>
+    <h3>What customers complain about most</h3>
+    <ol>
+      <li><b>DM not sent to some commenters, and no reason shown.</b> The most common ManyChat forum thread.</li>
+      <li><b>Wrong post fires.</b> An “any post” rule wins, “next post” silently re-points, or “me” matches inside “same”.</li>
+      <li><b>Price jumps at contact tiers.</b> ManyChat ≈ 2.1 on Trustpilot; “billed $300+”.</li>
+      <li><b>Follow check says no to people who already follow.</b></li>
+      <li><b>Viral spikes:</b> “15k comments in 3 hours: queued or dropped?” No official answer.</li>
+    </ol>
+    <h3>What v2 owns that others don’t</h3>
+    <div class="cases">
+      <div class="case" data-st="ok"><span class="chip ok">isolation</span><h3>Reel-exact rules</h3><p>Key = (account, media_id). Conflicts shown before go-live. Whole-word keywords.</p></div>
+      <div class="case" data-st="ok"><span class="chip ok">ledger</span><h3>Every comment traced</h3><p>Received → matched → queued → sent or failed, with Meta’s error code and a replay button.</p></div>
+      <div class="case" data-st="ok"><span class="chip ok">queue</span><h3>Honest viral queue</h3><p>Paced per account, shows backlog and wait time, expires at 6.5 days.</p></div>
+      <div class="case" data-st="ok"><span class="chip ok">price</span><h3>No per-contact bill</h3><p>Free self-host; hosted is flat. Answers the top Trustpilot complaint.</p></div>
+    </div>
+  </section>
+
+  <section id="reels">
+    <p class="ve-label caps">Reels</p>
+    <h2>Two reels never mix: the reel id is part of every key</h2>
+    <figure class="ve-steps">
+      <ve-flow label="A comment webhook carries the account id and the media id. The router finds the automation for exactly that pair. The DM button payload carries the automation id, media id and comment id, so the tap returns to the same automation.">
+        <ve-node id="cm" at="1 2" sub="media id" data-s="0 1">Comment</ve-node>
+        <ve-node id="rt" at="2 2" sub="exact pair" key data-s="0 2">router</ve-node>
+        <ve-node id="ra" at="3 2" sub="reel a91f" data-s="0 2 3">Rule A</ve-node>
+        <ve-node id="rb" at="3 1" sub="reel 07c2" data-s="0">Rule B</ve-node>
+        <ve-node id="dm" at="3 3" sub="ids inside" data-s="0 3">DM button</ve-node>
+        <ve-node id="tap" at="2 3" sub="postback" data-s="0 4">Tap</ve-node>
+        <ve-edge from="cm" to="rt" label="webhook" data-s="0 1"/>
+        <ve-edge from="rt" to="ra" label="match" hot data-s="0 2"/>
+        <ve-edge from="ra" to="dm" label="sends" data-s="0 3"/>
+        <ve-edge from="dm" to="tap" label="taps" data-s="0 4"/>
+        <ve-edge from="tap" to="rt" label="ids" async data-s="0 4"/>
+      </ve-flow>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/4">A comment arrives. Meta's payload names the creator account and the reel's media id.</li>
+          <li data-n="2/4">The router looks up exactly (account, media_id). Never the caption, never "latest reel".</li>
+          <li data-n="3/4">Automation A sends the DM. The button payload stores automation id, media id and comment id.</li>
+          <li data-n="4/4">The tap brings those ids back, so it continues in Automation A even when B uses the same keyword.</li>
+        </ol>
+        <button data-go="-1" aria-label="Previous step">‹</button>
+        <button data-play aria-label="Play">Play</button>
+        <input type="range" aria-label="Step">
+        <button data-go="1" aria-label="Next step">›</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Rule B never sees Rule A’s comments or taps, even with the same keyword, because both lookups use the reel id.</figcaption>
+    </figure>
+    <ol>
+      <li><b>One live automation per reel.</b> The database enforces it with a unique (ig_account_id, media_id) where status = live.</li>
+      <li><b>One greeting per comment.</b> Unique (comment_id) on private replies; Meta also allows only one.</li>
+      <li><b>Dedupe every webhook.</b> Meta delivers at least once, with no order. Key: entry id + field + comment or message id.</li>
+      <li><b>Expire at 6.5 days.</b> A private reply must go within 7&nbsp;days of the comment.</li>
+      <li><b>Many Instagram accounts per login.</b> One Google sign-in owns a workspace with 1–n Instagram accounts. Each account has its own token, limits and pause state; rules key on (account, reel), so the same reel id can never cross accounts.</li>
+    </ol>
+  </section>
+
+  <section id="capacity">
+    <p class="ve-label caps">Capacity</p>
+    <h2>Our side fits with room to spare; Meta’s side needs many creators</h2>
+    <div class="kpis">
+      <div class="kpi"><span class="ve-label">Average load</span><span class="val"><span data-count="11.6">11.6</span><span class="unit">/s</span></span><span class="ve-label">1M comments / 86,400&nbsp;s</span></div>
+      <div class="kpi"><span class="ve-label">Viral peak</span><span class="val"><span data-count="700">700</span><span class="unit">ev/s</span></span><span class="ve-label">40% in 2&nbsp;h, 3× bursts, ~4 events per comment</span></div>
+      <div class="kpi"><span class="ve-label">CPU at peak</span><span class="val">≤&nbsp;<span data-count="1.2">1.2</span><span class="unit">vCPU</span></span><span class="ve-label">of 2 (estimate)</span></div>
+      <div class="kpi"><span class="ve-label">Disk</span><span class="val"><span data-count="5">5</span><span class="unit">GB/day</span></span><span class="ve-label">raw events + jobs, keep 7–14 days</span></div>
+    </div>
+    <figure>
+      <div class="frame"><ve-stack unit="GB" label="4 GB of RAM: Postgres 1.8 GB, app 0.2 GB, OS and page cache 1 GB, free 1 GB"><ve-bar value="1.8" hot>Postgres</ve-bar><ve-bar value="0.2">app</ve-bar><ve-bar value="1">OS</ve-bar><ve-bar value="1">free</ve-bar></ve-stack></div>
+      <figcaption><span class="fig-n"></span>RAM budget, upper estimates: Postgres takes most of the 4&nbsp;GB; the Go app needs about 200&nbsp;MB, because queued jobs live in Postgres, not in memory.</figcaption>
+    </figure>
+    <figure>
+      <ve-bars unit="" max="350" label="Creators needed to send 1M greetings within 24 hours: 56 at Meta's 750 per hour, 209 at the common 200 per hour pace, 348 at today's 120 per hour.">
+        <ve-bar value="56">750/h</ve-bar>
+        <ve-bar value="209" hot>200/h</ve-bar>
+        <ve-bar value="348">120/h</ve-bar>
+      </ve-bars>
+      <figcaption><span class="fig-n"></span>Creators needed to send 1M greetings in 24&nbsp;h, by pace per account. 200/h is the safe pace vendors use; Meta does not publish it.</figcaption>
+    </figure>
+    <div class="ve-table"><table>
+      <thead><tr><th>Meta limit</th><th>Exact wording (Meta docs, read 4 Dec 2026)</th><th>Page</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>Private replies</td><td>“750 calls per hour per Instagram professional account”</td><td class="path">instagram-platform/overview</td><td><span class="chip ok">3 pages agree</span></td></tr>
+        <tr><td>Private reply rules</td><td>“Only one message can be sent to the commenter” · “within 7 days of the comment”</td><td class="path">instagram-platform/private-replies</td><td><span class="chip ok">confirmed</span></td></tr>
+        <tr><td>Follow-ups</td><td>“only … if the recipient responds, and must be sent within 24 hours of the response”</td><td class="path">instagram-platform/private-replies</td><td><span class="chip warn">tap = response not stated</span></td></tr>
+        <tr><td>Send API text, links</td><td>“100 calls per second per Instagram professional account”</td><td class="path">instagram-platform/overview</td><td><span class="chip warn">another page says 300; we use 100</span></td></tr>
+        <tr><td>Conversations API</td><td>“2 calls per second per Instagram professional account”</td><td class="path">instagram-platform/overview</td><td><span class="chip ok">confirmed</span></td></tr>
+        <tr><td>App budget</td><td>“Calls within one hour = 200 * Number of Users” · app-token calls only</td><td class="path">graph-api/overview/rate-limiting</td><td><span class="chip ok">not for messaging</span></td></tr>
+        <tr><td>Instagram calls budget</td><td>“4800 * Number of Impressions” · “excluding messaging”</td><td class="path">graph-api/overview/rate-limiting</td><td><span class="chip ok">confirmed</span></td></tr>
+        <tr><td>Webhook response</td><td>“200 OK … within 5 or less seconds”</td><td class="path">messenger-platform/webhooks</td><td><span class="chip ok">confirmed</span></td></tr>
+        <tr><td>Webhook failures</td><td>“continues to fail for 1 hour … your app will be unsubscribed”</td><td class="path">messenger-platform/webhooks</td><td><span class="chip risk">generic page says 36 h retries</span></td></tr>
+        <tr><td>Inbox volume</td><td>“more than 72,000 messages, new messages are not displayed”</td><td class="path">messenger-platform/…/rate-limiting</td><td><span class="chip warn">no time window</span></td></tr>
+        <tr><td>“200 DMs per hour”</td><td>not in any Meta page</td><td>vendors only</td><td><span class="chip risk">folk number</span></td></tr>
+      </tbody>
+    </table></div>
+    <h3>Quiet creators cannot lend their limit to a viral one</h3>
+    <div class="cases">
+      <div class="case" data-st="ok"><span class="chip ok">pooled</span><h3>200 × users per hour</h3>
+        <svg class="ve-mini" viewBox="0 0 240 128" aria-label="One shared app budget that grows with users; used for app-token Graph calls, not for DMs">
+          <rect class="reel on" x="20" y="14" width="200" height="40" rx="4"/><text class="lane-s" x="120" y="39">shared pool</text>
+          <text class="lane-s" x="120" y="84">Graph calls</text><text class="lane-s" x="120" y="110">not DMs</text>
+        </svg></div>
+      <div class="case" data-st="risk"><span class="chip risk">per account</span><h3>750 private replies per hour</h3>
+        <svg class="ve-mini" viewBox="0 0 240 128" aria-label="Each Instagram account has its own 750 per hour; a quiet account's unused budget cannot move to a viral one">
+          <rect class="reel on" x="10" y="14" width="64" height="40" rx="4"/><text class="lane-s" x="42" y="39">full</text>
+          <rect class="reel" x="88" y="14" width="64" height="40" rx="4"/><text class="lane-s" x="120" y="39">idle</text>
+          <rect class="reel" x="166" y="14" width="64" height="40" rx="4"/><text class="lane-s" x="198" y="39">idle</text>
+          <text class="lane-s" x="120" y="90">own bucket</text><text class="lane-s" x="120" y="114">no sharing</text>
+        </svg></div>
+    </div>
+    <p>The “200 × users” rule is real, but it is the app’s shared budget for app-token Graph calls. DMs and private replies use per-account limits, so the viral account waits while idle accounts keep unused capacity.</p>
+    <p class="next"><b>Conditions for “yes”:</b> write each event to Postgres and answer 200 well inside 5&nbsp;s; restart in seconds, never stay down near 1&nbsp;h; expire greetings at 6.5 days; serve the backlog first in, first out; sample public replies (80/h cannot keep up with a viral reel); keep every limit in config, because Meta’s docs contradict each other.</p>
+    <h3>Limits live in one reviewed file</h3>
+    <ol>
+      <li><code>limits.yaml</code> holds each value with its exact quote, page URL and “checked on” date.</li>
+      <li>A monthly job fetches the Meta pages, diffs the quoted sentences, and opens an issue when one changes.</li>
+      <li>At runtime the sender reads Meta’s usage headers and slows down before a limit, whatever the file says.</li>
+    </ol>
+  </section>
+
+  <section id="stack">
+    <p class="ve-label caps">Stack</p>
+    <h2>One binary, one Postgres, two more containers</h2>
+    <figure>
+      <ve-flow label="Meta webhooks reach cloudflared, then the ingest role, which writes to Postgres. Route jobs turn comments into runs. The dispatcher releases runs per account; step jobs call the Graph API. The builder UI saves automations to Postgres.">
+        <ve-node id="mh" at="1 1" sub="5 s timeout">Meta</ve-node>
+        <ve-node id="cf" at="2 1" sub="container">cloudflared</ve-node>
+        <ve-node id="in" at="3 1" sub="write, then 200" key>ingest</ve-node>
+        <ve-node id="pg" at="3 2" shape="db" sub="comments, runs">Postgres 17</ve-node>
+        <ve-node id="ro" at="4 2" sub="comment to run">route job</ve-node>
+        <ve-node id="se" at="2 2" sub="per account">dispatcher</ve-node>
+        <ve-node id="ga" at="1 2" sub="per account">Graph API</ve-node>
+        <ve-node id="ui" at="3 3" sub="reel + actions">Builder UI</ve-node>
+        <ve-edge from="mh" to="cf" label="POST"/>
+        <ve-edge from="cf" to="in" label="forwards"/>
+        <ve-edge from="in" to="pg" label="insert" hot/>
+        <ve-edge from="ro" to="pg" label="runs"/>
+        <ve-edge from="se" to="pg" label="releases"/>
+        <ve-edge from="se" to="ga" label="DM / reply" hot/>
+        <ve-edge from="ui" to="pg" label="saves"/>
+      </ve-flow>
+      <figcaption><span class="fig-n"></span>Self-host runs one app container on a Mac. Hosted runs 2+ replicas of the same container; periodic jobs take a Postgres lock so each runs once.</figcaption>
+    </figure>
+    <div class="ve-table"><table>
+      <thead><tr><th>Choice</th><th>Pick</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td>Language</td><td>Go</td><td>The work waits on network and Meta. Go uses ~60&nbsp;MB vs Rust ~20&nbsp;MB: both tiny next to 4&nbsp;GB. Go is easier for open-source contributors.</td></tr>
+        <tr><td>Store + queue</td><td>Postgres 17 + River</td><td>Runs wait in one table; River jobs are only wake-up signals. No Redis: one fewer store that can lose data.</td></tr>
+        <tr><td>Webhook ack</td><td>write, then 200</td><td>One insert takes 1–10&nbsp;ms; Meta allows 5&nbsp;s. On a database error answer 503; Meta retries.</td></tr>
+        <tr><td><code>total_time</code></td><td>not affected</td><td>Meta defines it as “the length of time the request takes to process”: our calls to Graph API. No Meta page counts webhook responses in it.</td></tr>
+        <tr><td>Pacing</td><td>per creator, per kind</td><td>Greetings start at 200/h and climb to ≤ 750/h only on busy, throttle-free hours. Halve on throttle codes 4/17/32/613/80002.</td></tr>
+        <tr><td>Compose</td><td>postgres, app, migrate, cloudflared</td><td>Postgres on a named volume: bind mounts on Docker Desktop make fsync slow.</td></tr>
+      </tbody>
+    </table></div>
+    <a class="maplink" href="architecture.html">Open the interactive Archify component map →</a> · <a class="maplink" href="lld.html">Low-level design →</a>
+  </section>
+
+  <section id="builder">
+    <p class="ve-label caps">Builder</p>
+    <h2>A trigger plus 3 actions, pinned to one reel, with the follow gate inside its action</h2>
+    <figure>
+      <div class="frame"><div class="mock" role="img" aria-label="Wireframe of the automation editor: reel header, a trigger and three numbered actions, a follow-gate branch, a phone preview, and a 24-hour stats bar.">
+        <div class="hd"><span class="thumb"></span><span class="reel"><b>“3 AI tools…” · posted 28 Nov</b><span>media …a91f · Open in Instagram</span></span><span class="push"><span class="chip warn">Draft</span><span class="btn">Test run</span><span class="btn pri">Review &amp; go live</span></span></div>
+        <ol class="steps">
+          <li><span class="n">1</span><b>Trigger</b> · comment on <i>this</i> reel · keywords <span class="tag">LINK, TOOLS</span> or any</li>
+          <li><span class="n">2</span><b>Public reply</b> · random of 3 variants</li>
+          <li><span class="n">3</span><b>Greeting</b> · “Here’s what you asked for” · button <span class="tag">[Send me the link]</span></li>
+          <li><span class="n">4</span><b>On tap</b> · follow gate (optional)
+            <div class="br"><div>If follows → send link</div><div>Otherwise → “Follow me first” + [Done] · on tap → send link</div></div></li>
+        </ol>
+        <div class="phone"><span class="bub">@fan: LINK pls</span><span class="bub me">↳ Sent you a DM!</span><span class="bub me">Here’s what you asked for · [Send me the link]</span><span class="tag">preview as: follower / not yet</span></div>
+        <div class="ft">24 h: 412 comments · 398 DMs · 251 taps · 63 follows · queue 0 · pace OK</div>
+      </div></div>
+      <figcaption><span class="fig-n"></span>The reel stays in the header on every step, so the creator always sees which reel the automation belongs to. Sketch based on CreatorFlow, SuperProfile and Apple Shortcuts patterns.</figcaption>
+    </figure>
+    <ul class="screens">
+      <li><b>Reels</b>Thumbnail grid with date, caption and id suffix. Badge: none / draft / live / paused.</li>
+      <li><b>Editor</b>Trigger and actions above, DM keyword, phone preview, draft/live switch.</li>
+      <li><b>Review &amp; launch</b>Every step and both branches, big reel thumbnail, then Go live.</li>
+      <li><b>Test run</b>Shows the keyword to comment on your test reel and a live event log.</li>
+      <li><b>Activity</b>Funnel per automation, queue depth, rate-limit state, failures with reasons.</li>
+    </ul>
+    <p class="next">Why linear: Zapier’s linear editor reads as beginner-friendly, Make’s canvas as harder; ManyChat calls its own canvas “intermediate–advanced”. CreatorFlow already ships 4 numbered steps. Tests run on your own reels.</p>
+  </section>
+
+  <section id="steps">
+    <p class="ve-label caps">Steps</p>
+    <h2>Runs wait in one table; the dispatcher releases them per account</h2>
+    <figure class="ve-steps">
+      <ve-flow label="A comment becomes a run. The run waits in its account's line for its step's bucket. The dispatcher releases it at the bucket's rate. A step job checks and calls Meta, then the run either waits for a tap or enters the next step.">
+        <ve-node id="c" at="1 1" sub="by reel id" data-s="0 1">comment</ve-node>
+        <ve-node id="r" at="2 1" shape="db" sub="Queued or Held" data-s="0 1 2">run</ve-node>
+        <ve-node id="d" at="3 1" sub="1 s tick" data-s="0 2">dispatcher</ve-node>
+        <ve-node id="j" at="4 1" sub="T4a, call" key data-s="0 3">step job</ve-node>
+        <ve-node id="w" at="4 2" sub="button + 7 days" data-s="0 4">Waiting</ve-node>
+        <ve-node id="n" at="2 2" sub="enqueue()" data-s="0 4">next step</ve-node>
+        <ve-edge from="c" to="r" label="creates" data-s="0 1"/>
+        <ve-edge from="d" to="r" label="releases" data-s="0 2"/>
+        <ve-edge from="d" to="j" label="inserts" hot data-s="0 3"/>
+        <ve-edge from="j" to="w" label="needs tap" data-s="0 4"/>
+        <ve-edge from="w" to="n" label="tap" hot data-s="0 4"/>
+      </ve-flow>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/4">A comment is matched by account and reel id and becomes a run. If the workflow is paused, the run waits in Held.</li>
+          <li data-n="2/4">The dispatcher releases each account's runs at its bucket's rate, oldest first: 200/h for greetings at the start.</li>
+          <li data-n="3/4">The step job checks the deadline, the reel, the person and any pause, then makes one Meta call.</li>
+          <li data-n="4/4">A greeting waits for a tap; the tap proves it arrived and the run enters its next step.</li>
+        </ol>
+        <button data-go="-1" aria-label="Previous step">‹</button>
+        <button data-play aria-label="Play">Play</button>
+        <input type="range" aria-label="Step">
+        <button data-go="1" aria-label="Next step">›</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Waiting work is a row in <code>runs</code>, not a queued job, so a pause or a throttle is one write and a backlog never has to be rescheduled.</figcaption>
+    </figure>
+    <p>Each step's bucket, deadline and "no free slot" rule sit in one step table, and 34 timelines are checked against it. <a class="maplink" href="lld.html">See the low-level design →</a></p>
+  </section>
+
+  <section id="observe">
+    <p class="ve-label caps">Observe</p>
+    <h2>Creators see every comment’s fate; operators see the system</h2>
+    <div class="cases">
+      <div class="case" data-st="ok"><span class="chip ok">creator</span><h3>Comment ledger</h3><p>Per comment: received → matched rule → queued (ETA) → sent or failed, with Meta’s error in plain words. Replay inside 7 days.</p></div>
+      <div class="case" data-st="ok"><span class="chip ok">creator</span><h3>Queue and health</h3><p>Backlog per reel, expected wait, pace used of 750/h, token expiry date, webhook status.</p></div>
+      <div class="case" data-st="warn"><span class="chip warn">operator</span><h3>Metrics and logs</h3><p>Prometheus metrics, JSON logs with comment id and run id. Grafana as an optional compose profile (~400&nbsp;MB).</p></div>
+      <div class="case" data-st="risk"><span class="chip risk">alert</span><h3>Before Meta unsubscribes</h3><p>Webhook 5xx for 2&nbsp;min, account resubscribed, dispatcher lag over 10&nbsp;s, token expiring in 7 days, usage header above 80%.</p></div>
+    </div>
+  </section>
+
+  <section id="editions">
+    <p class="ve-label caps">Editions</p>
+    <h2>Same container for both: self-host runs one, hosted runs two or more</h2>
+    <div class="cases">
+      <div class="case" data-st="ok"><span class="chip ok">open source</span><h3>Docker on your Mac</h3>
+        <svg class="ve-mini" viewBox="0 0 240 128" aria-label="Self-host: one app container and one Postgres container behind a tunnel">
+          <rect class="reel on" x="20" y="10" width="200" height="34" rx="4"/><text class="lane-s" x="120" y="32">app</text>
+          <rect class="reel" x="20" y="60" width="200" height="34" rx="4"/><text class="lane-s" x="120" y="82">Postgres</text>
+          <text class="lane-s" x="120" y="118">your own Meta app</text>
+        </svg></div>
+      <div class="case" data-st="warn"><span class="chip warn">paid hosted</span><h3>Replicas, managed DB</h3>
+        <svg class="ve-mini" viewBox="0 0 240 128" aria-label="Hosted: two replicas of the same app container, managed Postgres with standby">
+          <rect class="reel on" x="10" y="10" width="104" height="34" rx="4"/><text class="lane-s" x="62" y="32">app</text>
+          <rect class="reel" x="126" y="10" width="104" height="34" rx="4"/><text class="lane-s" x="178" y="32">app</text>
+          <rect class="reel" x="10" y="60" width="220" height="34" rx="4"/><text class="lane-s" x="120" y="82">Postgres HA</text>
+          <text class="lane-s" x="120" y="118">reviewed app</text>
+        </svg></div>
+    </div>
+    <p class="next">The hosted edition serves other people’s accounts, so it needs Meta App Review (advanced access to messages and comments) and Business Verification. A self-hoster who only connects their own account can likely stay on standard access with themselves in an app role (unconfirmed).</p>
+  </section>
+
+  <section id="decide">
+    <p class="ve-label caps">Decisions</p>
+    <h2>Every choice is made; the design is frozen for the build</h2>
+    <div class="ve-table"><table>
+      <thead><tr><th>Choice</th><th>Decided</th></tr></thead>
+      <tbody>
+        <tr><td>Language and store</td><td>Go · Postgres 17 · River</td></tr>
+        <tr><td>Greeting rate</td><td>200/h start; climbs to ≤ 750/h on busy, throttle-free hours</td></tr>
+        <tr><td>Backlog order</td><td>first in, first out per account</td></tr>
+        <tr><td>Follow gate</td><td>optional; ask once, then send the link</td></tr>
+        <tr><td>Scope</td><td>both editions, 1M comments/day, 1,000 accounts</td></tr>
+        <tr><td>Delivery</td><td>button mode; a tap proves delivery; DM fallback with a reel picker</td></tr>
+        <tr><td>Edge cases</td><td>new ones become scenarios and tests (design §8.9)</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="sources" aria-label="Sources"><p class="ve-label caps">Sources</p>
+    <p class="path">Meta: developers.facebook.com/docs/instagram-platform/overview · …/instagram-platform/private-replies · …/business-messaging/messenger-platform/overview/rate-limiting · …/graph-api/overview/rate-limiting · …/graph-api/webhooks/getting-started · …/graph-api/batch-requests · …/instagram-platform/self-messaging · …/messenger-platform/webhooks (5 s, 1 h disable). Vendors: creatorflow.so/help · creatorflow.so/blog/instagram-api-rate-limits-explained · linkdm.com/help · help.zorcha.com · help.cosmofeed.com (SuperProfile) · chatfuel.com/docs · help.spurnow.com · community.manychat.com. UX: zapier.com/blog/zapier-vs-make · nngroup.com/articles/wizards · support.apple.com/guide/shortcuts. River: riverqueue.com. Market: linkdm.com/pro · creatorflow.so/pricing · inro.social/pricing · zorcha.com/pricing · instantdm.com/pricing · chatfuel.com/docs/billing · github.com/diwenne/openreply · trustpilot.com/review/manychat.com · community.manychat.com threads 10780, 9114, 6503, 3542, 3998, 10490, 10345 · chatbot.com/blog/manychat-pricing. Reddit, G2 and Capterra could not be fetched.</p>
+  </section>
+</main>
+</body>
+</html>

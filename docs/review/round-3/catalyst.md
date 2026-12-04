@@ -1,0 +1,5 @@
+# Round 3 · Stage 5 · Inventive catalyst — advisory: 3 major, 1 nit
+1 MAJOR Sweeper's "Dispatched > 5 min → uncertain" mixes "crashed during call" with "never started"; safe retries become manual Replay. Fix: commit a `calling` marker (call_started_at) before the Meta call; uncertain only if marker exists, otherwise back to Queued in place; per-call deadline < sweeper threshold. Cost: +1 commit per send (~200/s).
+2 MAJOR Uncertain is never reconciled. Subscribe to message echoes (is_echo) with a per-run token to settle sent/not-sent; if Meta rejects duplicate private replies (Q2), greeting timeouts become Retry. Cost: more webhook volume, unconfirmed echo behaviour on Instagram, "reconciling" ledger state.
+3 MAJOR Code 4 on messaging pauses all accounts (breaks isolation in hosted). Throttle the account first; escalate to app only when k distinct accounts see code 4 in a window or X-App-Usage is high.
+4 NIT Offer the DM fallback pin when estimated wait passes a creator threshold (e.g. 2 h), not only at 7-day overflow.

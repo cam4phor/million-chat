@@ -1,0 +1,13 @@
+.env
+.env.*
+*.sheet*.png
+*.crops/
+.archify/**/review-*/
+.repowise/*
+!.repowise/config.yaml
+.archify/**/*.finalize.json
+.archify/**/*.finalize-summary.json
+.archify/**/*.delivery.json
+.archify/**/*.browser-check.json
+.archify/**/vc-*/
+.archify/**/visual-check*/

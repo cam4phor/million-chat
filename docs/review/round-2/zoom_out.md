@@ -1,0 +1,9 @@
+# Round 2 · Stage 5 · Zoom out (egm-zoom-out) — REVISE: 0 blockers, 5 major, 6 nits
+Limits: no source code in repo; prototype path did not resolve from this repo; no README.
+1. MAJOR Stress target (1M / 1,000 accounts / one pod) belongs to neither edition (hosted = split roles; self-host = a few accounts) yet drives partitioning, retention, capacity tables, 700 jobs/s. Make self-host the v1 target; hosted capacity separate and later.
+2. MAJOR Slot-reservation scheduler is bespoke (rules 1–7) and writes river_job.scheduled_at directly, bypassing River's API. Evaluate a pull model: runs wait in `runs` (Queued, per account by created_at); one periodic River job per bucket enqueues the next N due at the rate; throttle/pause = one check; no give-back; ETA = position × interval. §10 must compare on the full rule set.
+3. MAJOR Two editions in v1 doubles surface (two sign-ins, multi-tenancy, App Review). Phase: v1 self-host only, keep workspace_id seam; answer Q4 first.
+4. MAJOR Wait/postback/branch/sub machinery rests on unverified Q1 (does a tap open 24 h?). Fallback (link in greeting) removes most of it. Test Q1/Q2 first; keep follow gate as one action with internal state.
+5. MAJOR Ingest writes 3 rows; River unique jobs on dedup key + payload in args could be 1 (mind 1-day job retention vs 48 h dedup). Drop raw_events or demote; no daily partitioning at self-host scale.
+Nits: 1 versions → snapshot on run + draft column. 2 capacity tables to appendix. 3 general branch for one consumer (YAGNI). 4 altitude: dedup formats, snooze 5 s × 6, SQL, login throttle, rotate-key belong in LLD. 5 Python premise weak (procrastinate, PgQueuer). 6 defer Grafana, Replay attempts, key rotation, public reply?
+Keep: one binary, Postgres + River, match on entry.id + media.id, write-then-200, error codes, linear steps, static pacing, static limits.yaml.

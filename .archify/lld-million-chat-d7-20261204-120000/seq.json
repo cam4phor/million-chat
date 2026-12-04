@@ -1,0 +1,48 @@
+{
+ "schema_version": 1,
+ "diagram_type": "sequence",
+ "meta": {
+  "title": "Comment to link, draft 7: the run row records every step",
+  "output": ".archify/lld-million-chat-d7-20261204-120000/lld-seq.html",
+  "quality_profile": "showcase",
+  "locale": "en"
+ },
+ "participants": [
+  {"id": "who", "type": "external", "label": "Commenter"},
+  {"id": "meta", "type": "cloud", "label": "Meta", "sublabel": "webhooks + Graph"},
+  {"id": "ing", "type": "backend", "label": "ingest", "sublabel": "T1"},
+  {"id": "pg", "type": "database", "label": "Postgres", "sublabel": "comments, runs"},
+  {"id": "rt", "type": "backend", "label": "route job", "sublabel": "T2"},
+  {"id": "dsp", "type": "backend", "label": "dispatcher", "sublabel": "T3, 1 s"},
+  {"id": "stp", "type": "backend", "label": "step job", "sublabel": "T4a / T4b"}
+ ],
+ "segments": [
+  {"from": 160, "to": 275, "label": "Comment in"},
+  {"from": 285, "to": 455, "label": "Greeting"},
+  {"from": 465, "to": 545, "label": "Tap in"},
+  {"from": 555, "to": 665, "label": "Link"}
+ ],
+ "messages": [
+  {"id": "m0", "from": "who", "to": "meta", "y": 170, "label": "comments LINK", "variant": "emphasis"},
+  {"id": "m1", "from": "meta", "to": "ing", "y": 200, "label": "POST /webhook (signed)", "variant": "emphasis"},
+  {"id": "m2", "from": "ing", "to": "pg", "y": 230, "label": "insert comment, route job", "variant": "default"},
+  {"id": "m3", "from": "ing", "to": "meta", "y": 260, "label": "200 after commit", "variant": "return"},
+  {"id": "m4", "from": "rt", "to": "pg", "y": 290, "label": "contact + run, enqueue greeting", "variant": "default"},
+  {"id": "m5", "from": "dsp", "to": "pg", "y": 320, "label": "release at bucket rate", "variant": "default"},
+  {"id": "m6", "from": "stp", "to": "pg", "y": 350, "label": "T4a: checks, state Calling", "variant": "security"},
+  {"id": "m7", "from": "stp", "to": "meta", "y": 380, "label": "private reply + button", "variant": "emphasis"},
+  {"id": "m8", "from": "meta", "to": "who", "y": 410, "label": "DM with button", "variant": "return"},
+  {"id": "m9", "from": "stp", "to": "pg", "y": 440, "label": "T4b: sent, run Waiting", "variant": "default"},
+  {"id": "m10", "from": "who", "to": "meta", "y": 470, "label": "taps button", "variant": "emphasis"},
+  {"id": "m11", "from": "meta", "to": "ing", "y": 500, "label": "postback: run_id + step", "variant": "emphasis"},
+  {"id": "m12", "from": "rt", "to": "pg", "y": 530, "label": "tap proves step, window +23 h", "variant": "default"},
+  {"id": "m13", "from": "stp", "to": "meta", "y": 570, "label": "follow check (optional)", "variant": "default"},
+  {"id": "m14", "from": "stp", "to": "meta", "y": 600, "label": "send link (Send API)", "variant": "emphasis"},
+  {"id": "m15", "from": "meta", "to": "who", "y": 630, "label": "link DM", "variant": "return"},
+  {"id": "m16", "from": "stp", "to": "pg", "y": 655, "label": "run Done", "variant": "default"}
+ ],
+ "cards": [
+  {"dot": "cyan", "title": "Ids travel in the button", "items": ["payload = run id + step", "Accepted only from the run's account and person"]},
+  {"dot": "amber", "title": "Checked at the moment of the call", "items": ["T4a: deadline, workflow active, contact exists, no pause", "If any fails, Meta is never called"]}
+ ]
+}

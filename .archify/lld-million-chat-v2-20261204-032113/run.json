@@ -1,0 +1,183 @@
+{
+ "schema_version": 3,
+ "diagram_type": "lifecycle",
+ "meta": {
+  "title": "One run: a commenter moving through up to 4 steps",
+  "output": ".archify/lld-million-chat-v2-20261204-032113/lld-run.html",
+  "quality_profile": "showcase",
+  "locale": "en"
+ },
+ "mainPath": [
+  "matched",
+  "queued",
+  "running",
+  "waiting",
+  "done"
+ ],
+ "states": [
+  {
+   "id": "matched",
+   "type": "start",
+   "label": "Matched",
+   "sublabel": "rule found for reel",
+   "tag": "router"
+  },
+  {
+   "id": "queued",
+   "type": "active",
+   "label": "Queued",
+   "sublabel": "job in step queue",
+   "tag": "FIFO"
+  },
+  {
+   "id": "running",
+   "type": "active",
+   "label": "Running",
+   "sublabel": "action calls Meta",
+   "tag": "sender"
+  },
+  {
+   "id": "waiting",
+   "type": "waiting",
+   "label": "Waiting",
+   "sublabel": "tap or outside event",
+   "tag": "24 h window"
+  },
+  {
+   "id": "done",
+   "type": "success",
+   "label": "Done",
+   "sublabel": "last step sent"
+  },
+  {
+   "id": "throttled",
+   "type": "waiting",
+   "label": "Throttled",
+   "sublabel": "account bucket paused",
+   "tag": "backoff"
+  },
+  {
+   "id": "retrying",
+   "type": "waiting",
+   "label": "Retrying",
+   "sublabel": "2, 4, 8 min"
+  },
+  {
+   "id": "failed",
+   "type": "failure",
+   "label": "Failed",
+   "sublabel": "error code kept"
+  },
+  {
+   "id": "expired",
+   "type": "neutral",
+   "label": "Expired",
+   "sublabel": "window closed"
+  }
+ ],
+ "transitions": [
+  {
+   "id": "t1",
+   "from": "matched",
+   "to": "queued",
+   "label": "enqueue step 2"
+  },
+  {
+   "id": "t2",
+   "from": "queued",
+   "to": "running",
+   "label": "claimed + token"
+  },
+  {
+   "id": "t3",
+   "from": "running",
+   "to": "waiting",
+   "label": "step needs input"
+  },
+  {
+   "id": "t4",
+   "from": "waiting",
+   "to": "done",
+   "label": "last step done"
+  },
+  {
+   "id": "t5",
+   "from": "running",
+   "to": "queued",
+   "label": "next step",
+   "variant": "dashed"
+  },
+  {
+   "id": "t6",
+   "from": "waiting",
+   "to": "queued",
+   "label": "tap / event",
+   "variant": "dashed"
+  },
+  {
+   "id": "t7",
+   "from": "running",
+   "to": "throttled",
+   "label": "rate limit, 2534001",
+   "variant": "security"
+  },
+  {
+   "id": "t8",
+   "from": "throttled",
+   "to": "queued",
+   "label": "pause ends",
+   "variant": "dashed"
+  },
+  {
+   "id": "t9",
+   "from": "running",
+   "to": "retrying",
+   "label": "5xx, not found",
+   "variant": "security"
+  },
+  {
+   "id": "t10",
+   "from": "retrying",
+   "to": "queued",
+   "label": "retry",
+   "variant": "dashed"
+  },
+  {
+   "id": "t11",
+   "from": "retrying",
+   "to": "failed",
+   "label": "3rd failure",
+   "variant": "security"
+  },
+  {
+   "id": "t12",
+   "from": "queued",
+   "to": "expired",
+   "label": "6.5 days old"
+  },
+  {
+   "id": "t13",
+   "from": "waiting",
+   "to": "expired",
+   "label": "24 h, no reply"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "Every transition is one transaction",
+   "items": [
+    "Update run + write run_steps row + enqueue next job, then commit",
+    "A crash before commit leaves the job claimable again"
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "Only actions differ",
+   "items": [
+    "The engine knows these 9 states, not what a step does",
+    "A new action reuses the same states"
+   ]
+  }
+ ]
+}

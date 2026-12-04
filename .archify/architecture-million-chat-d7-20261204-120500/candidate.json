@@ -1,0 +1,215 @@
+{
+ "schema_version": 1,
+ "diagram_type": "architecture",
+ "meta": {
+  "title": "million-chat v2, draft 7: one Go binary + Postgres in Docker",
+  "output": ".archify/architecture-million-chat-d7-20261204-120500/million-chat-d7.html",
+  "quality_profile": "showcase",
+  "locale": "en"
+ },
+ "layout": {
+  "mode": "grid",
+  "cols": 5
+ },
+ "components": [
+  {
+   "id": "commenter",
+   "type": "external",
+   "label": "Commenter",
+   "sublabel": "comments, taps button",
+   "row": 1,
+   "col": 0
+  },
+  {
+   "id": "meta-hooks",
+   "type": "cloud",
+   "label": "Meta webhooks",
+   "sublabel": "200 within 5 s",
+   "row": 0,
+   "col": 0
+  },
+  {
+   "id": "tunnel",
+   "type": "security",
+   "label": "cloudflared",
+   "sublabel": "public HTTPS",
+   "tag": "container",
+   "row": 0,
+   "col": 1
+  },
+  {
+   "id": "ingest",
+   "type": "backend",
+   "label": "ingest",
+   "sublabel": "HMAC, insert, then 200",
+   "tag": "no 200 before disk",
+   "emphasis": true,
+   "explanation": "T1: verify X-Hub-Signature-256, drop echoes of our own messages, insert the comment (comment_id is the dedup) or the tap/DM (mid dedup, 48 h), enqueue a route job, commit, then answer 200. One bad entry goes to dead_letters; the batch still gets 200.",
+   "row": 0,
+   "col": 2
+  },
+  {
+   "id": "pg",
+   "type": "database",
+   "label": "Postgres 17",
+   "sublabel": "comments, runs, River jobs",
+   "tag": "named volume",
+   "explanation": "One store: comments (with Meta time), contacts (one person id, window_until), runs (the only record of a step; states Queued, Held, Dispatched, Calling, Waiting, Done, Failed, Expired), run_steps ledger, rate_buckets per account, and River's own job table. Workflows are keyed by (ig_account_id, media_id), so two reels never mix.",
+   "row": 1,
+   "col": 2
+  },
+  {
+   "id": "router",
+   "type": "backend",
+   "label": "route jobs",
+   "sublabel": "reel by account + media id",
+   "explanation": "T2: upsert the contact, match the comment to its reel's workflow by account and media id only, create the run and enqueue its first step (Held if the workflow is paused). A tap proves its step was delivered and moves the run on; a DM keyword picks one reel or sends a reel picker.",
+   "row": 2,
+   "col": 3
+  },
+  {
+   "id": "sender",
+   "type": "backend",
+   "label": "dispatcher",
+   "sublabel": "+ step jobs, per-account rates",
+   "explanation": "Dispatcher (1 s tick, one replica via advisory lock) releases due runs per account at each bucket's rate. Step job: T4a checks deadline, workflow, contact and pauses, then makes one Meta call; T4b records the outcome. Only private replies are retried after an unknown result.",
+   "row": 2,
+   "col": 2
+  },
+  {
+   "id": "graph",
+   "type": "cloud",
+   "label": "Graph API",
+   "sublabel": "per-account limits",
+   "row": 2,
+   "col": 0
+  },
+  {
+   "id": "creator",
+   "type": "external",
+   "label": "Creator",
+   "sublabel": "builds automations",
+   "row": 1,
+   "col": 4
+  },
+  {
+   "id": "web",
+   "type": "frontend",
+   "label": "Builder UI",
+   "sublabel": "reel picker, ledger, queue view",
+   "row": 1,
+   "col": 3
+  }
+ ],
+ "boundaries": [
+  {
+   "kind": "region",
+   "label": "Docker Compose on your Mac",
+   "wraps": [
+    "tunnel",
+    "ingest",
+    "pg",
+    "router",
+    "sender",
+    "web"
+   ]
+  }
+ ],
+ "connections": [
+  {
+   "id": "c-comment",
+   "from": "commenter",
+   "to": "meta-hooks",
+   "label": "comments / taps",
+   "variant": "emphasis"
+  },
+  {
+   "id": "c-post",
+   "from": "meta-hooks",
+   "to": "tunnel",
+   "label": "POST /webhook",
+   "variant": "emphasis"
+  },
+  {
+   "id": "c-fwd",
+   "from": "tunnel",
+   "to": "ingest",
+   "label": "forwards",
+   "variant": "emphasis"
+  },
+  {
+   "id": "c-insert",
+   "from": "ingest",
+   "to": "pg",
+   "label": "insert, dedupe, 200",
+   "variant": "emphasis"
+  },
+  {
+   "id": "c-route",
+   "from": "router",
+   "to": "pg",
+   "label": "comment \u2192 run"
+  },
+  {
+   "id": "c-claim",
+   "from": "sender",
+   "to": "pg",
+   "label": "releases due runs"
+  },
+  {
+   "id": "c-send",
+   "from": "sender",
+   "to": "graph",
+   "label": "greeting / DM",
+   "variant": "emphasis"
+  },
+  {
+   "id": "c-dm",
+   "from": "graph",
+   "to": "commenter",
+   "label": "DM + reply",
+   "variant": "emphasis"
+  },
+  {
+   "id": "c-build",
+   "from": "creator",
+   "to": "web",
+   "label": "picks reel"
+  },
+  {
+   "id": "c-save",
+   "from": "web",
+   "to": "pg",
+   "label": "saves workflow"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "Two reels never mix",
+   "items": [
+    "Workflow key: (ig_account_id, media_id)",
+    "Button payload: run id + step",
+    "DM keyword on several reels \u2192 reel picker"
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "Meta sets the speed",
+   "items": [
+    "Greetings: 200/h, ramps to 750/h on busy throttle-free hours",
+    "Send API 100/s per account",
+    "Open window: greeting goes as a normal DM"
+   ]
+  },
+  {
+   "dot": "emerald",
+   "title": "Fits 2 vCPU / 4 GB (estimate)",
+   "items": [
+    "Peak ~600 events/s, 0.5\u20131.4 vCPU",
+    "RAM 2.3\u20133 GB with Postgres",
+    "~26 GB disk at 14 days retention"
+   ]
+  }
+ ]
+}

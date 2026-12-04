@@ -1,0 +1,7 @@
+## B. Inventive catalyst (egm-inventive-catalyst, REVIEW) — 3 major (advisory), 3 nits
+1. MAJOR Viral reach (3–12%) treated as fixed, but every greeting goes through private replies (750/h cap). Add a DM-keyword trigger (`messages` field): creator pins "didn't get it? DM LINK"; answer on Send API (100/s) inside the 24 h window; route DM by the contact's most recent matched comment, never by keyword alone. Cost: more webhook load, new trigger type, inbox volume, manual creator action.
+2. MAJOR Fixed 200/h vs safety framed as two options; "ramp new accounts slowly" (L362) has no mechanism. Opt-in slow ramp up to a creator ceiling (≤ 750/h), rise only after long refusal-free periods, cut hard and freeze 24 h on first 2534001. Default off.
+3. MAJOR Slot reservation at enqueue forces rules 3–6 and makes FIFO vs newest-first look forced. Decide at dispatch: take a token when about to run (UPDATE … WHERE next_slot <= now()); selection policy can be freshness-limited FIFO; throttle/pause = one paused_until write; ETA computed. Cost: approximate ETA, snooze polling, isolation depends on selection query + index (account_id, scheduled_at).
+4. NIT Ingest depends on Postgres; spool fallback (events.jsonl idea) drained through T1.
+5. NIT Late taps dropped after ~30 s; store pending_tap on the run instead.
+6. NIT Repeated link after crash: commit "sending" before the call; on recovery check Conversations API (2/s) before resending.

@@ -1,0 +1,532 @@
+{
+ "schema_version": 1,
+ "diagram_type": "erd",
+ "meta": {
+  "title": "million-chat v2 data model (LLD)",
+  "locale": "en",
+  "output": ".archify/lld-million-chat-v2-20261204-032113/lld-erd.html",
+  "quality_profile": "showcase"
+ },
+ "layout": {
+  "mode": "grid"
+ },
+ "entities": [
+  {
+   "id": "users",
+   "label": "users",
+   "tag": "tenancy",
+   "row": 0,
+   "col": 0,
+   "attributes": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "key": "pk"
+    },
+    {
+     "name": "google_sub",
+     "type": "text",
+     "key": "uk"
+    },
+    {
+     "name": "email",
+     "type": "text",
+     "key": "uk"
+    },
+    {
+     "name": "created_at",
+     "type": "timestamptz"
+    }
+   ]
+  },
+  {
+   "id": "workspaces",
+   "label": "workspaces",
+   "tag": "tenancy",
+   "row": 1,
+   "col": 0,
+   "attributes": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "key": "pk"
+    },
+    {
+     "name": "owner_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "users.id"
+    },
+    {
+     "name": "plan",
+     "type": "text"
+    },
+    {
+     "name": "created_at",
+     "type": "timestamptz"
+    }
+   ]
+  },
+  {
+   "id": "ig_accounts",
+   "label": "ig_accounts",
+   "tag": "tenancy",
+   "row": 2,
+   "col": 0,
+   "attributes": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "key": "pk"
+    },
+    {
+     "name": "workspace_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "workspaces.id"
+    },
+    {
+     "name": "ig_user_id",
+     "type": "text",
+     "key": "uk"
+    },
+    {
+     "name": "username",
+     "type": "text"
+    },
+    {
+     "name": "token_enc",
+     "type": "bytea"
+    },
+    {
+     "name": "token_expires_at",
+     "type": "timestamptz"
+    },
+    {
+     "name": "status",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "workflows",
+   "label": "workflows",
+   "tag": "automation",
+   "row": 0,
+   "col": 1,
+   "attributes": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "key": "pk"
+    },
+    {
+     "name": "ig_account_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "ig_accounts.id"
+    },
+    {
+     "name": "media_id",
+     "type": "text"
+    },
+    {
+     "name": "status",
+     "type": "text"
+    },
+    {
+     "name": "version",
+     "type": "int"
+    },
+    {
+     "name": "trigger",
+     "type": "jsonb"
+    },
+    {
+     "name": "updated_at",
+     "type": "timestamptz"
+    }
+   ]
+  },
+  {
+   "id": "workflow_steps",
+   "label": "workflow_steps",
+   "tag": "automation",
+   "row": 1,
+   "col": 1,
+   "attributes": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "key": "pk"
+    },
+    {
+     "name": "workflow_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "workflows.id"
+    },
+    {
+     "name": "version",
+     "type": "int"
+    },
+    {
+     "name": "position",
+     "type": "smallint"
+    },
+    {
+     "name": "action",
+     "type": "text"
+    },
+    {
+     "name": "config",
+     "type": "jsonb"
+    }
+   ]
+  },
+  {
+   "id": "contacts",
+   "label": "contacts",
+   "tag": "runs",
+   "row": 0,
+   "col": 2,
+   "attributes": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "key": "pk"
+    },
+    {
+     "name": "ig_account_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "ig_accounts.id"
+    },
+    {
+     "name": "igsid",
+     "type": "text"
+    },
+    {
+     "name": "username",
+     "type": "text"
+    },
+    {
+     "name": "follow_asks",
+     "type": "smallint"
+    },
+    {
+     "name": "last_user_msg_at",
+     "type": "timestamptz"
+    }
+   ]
+  },
+  {
+   "id": "runs",
+   "label": "runs",
+   "tag": "runs",
+   "row": 1,
+   "col": 2,
+   "attributes": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "key": "pk"
+    },
+    {
+     "name": "workflow_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "workflows.id"
+    },
+    {
+     "name": "workflow_version",
+     "type": "int"
+    },
+    {
+     "name": "contact_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "contacts.id"
+    },
+    {
+     "name": "comment_id",
+     "type": "text",
+     "key": "uk"
+    },
+    {
+     "name": "state",
+     "type": "text"
+    },
+    {
+     "name": "current_step",
+     "type": "smallint"
+    },
+    {
+     "name": "context",
+     "type": "jsonb"
+    },
+    {
+     "name": "expires_at",
+     "type": "timestamptz"
+    }
+   ]
+  },
+  {
+   "id": "run_steps",
+   "label": "run_steps",
+   "tag": "runs",
+   "row": 2,
+   "col": 2,
+   "attributes": [
+    {
+     "name": "id",
+     "type": "bigint",
+     "key": "pk"
+    },
+    {
+     "name": "run_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "runs.id"
+    },
+    {
+     "name": "position",
+     "type": "smallint"
+    },
+    {
+     "name": "state",
+     "type": "text"
+    },
+    {
+     "name": "attempts",
+     "type": "smallint"
+    },
+    {
+     "name": "meta_error_code",
+     "type": "int"
+    },
+    {
+     "name": "done_at",
+     "type": "timestamptz"
+    }
+   ]
+  },
+  {
+   "id": "raw_events",
+   "label": "raw_events",
+   "tag": "pipeline",
+   "row": 0,
+   "col": 3,
+   "attributes": [
+    {
+     "name": "id",
+     "type": "bigint",
+     "key": "pk"
+    },
+    {
+     "name": "dedup_key",
+     "type": "text",
+     "key": "uk"
+    },
+    {
+     "name": "ig_user_id",
+     "type": "text"
+    },
+    {
+     "name": "payload",
+     "type": "jsonb"
+    },
+    {
+     "name": "received_at",
+     "type": "timestamptz"
+    }
+   ]
+  },
+  {
+   "id": "jobs",
+   "label": "jobs",
+   "tag": "pipeline",
+   "row": 1,
+   "col": 3,
+   "attributes": [
+    {
+     "name": "id",
+     "type": "bigint",
+     "key": "pk"
+    },
+    {
+     "name": "queue",
+     "type": "text"
+    },
+    {
+     "name": "state",
+     "type": "text"
+    },
+    {
+     "name": "run_at",
+     "type": "timestamptz"
+    },
+    {
+     "name": "attempts",
+     "type": "smallint"
+    },
+    {
+     "name": "run_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "runs.id"
+    },
+    {
+     "name": "args",
+     "type": "jsonb"
+    }
+   ]
+  },
+  {
+   "id": "rate_buckets",
+   "label": "rate_buckets",
+   "tag": "pipeline",
+   "row": 2,
+   "col": 3,
+   "attributes": [
+    {
+     "name": "ig_account_id",
+     "type": "uuid",
+     "key": [
+      "pk",
+      "fk"
+     ],
+     "references": "ig_accounts.id"
+    },
+    {
+     "name": "limit_kind",
+     "type": "text",
+     "key": "pk"
+    },
+    {
+     "name": "tokens",
+     "type": "numeric"
+    },
+    {
+     "name": "refilled_at",
+     "type": "timestamptz"
+    },
+    {
+     "name": "paused_until",
+     "type": "timestamptz"
+    }
+   ]
+  }
+ ],
+ "relationships": [
+  {
+   "id": "workspaces_users",
+   "from": "workspaces",
+   "to": "users",
+   "label": "owned by",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "ig_accounts_workspaces",
+   "from": "ig_accounts",
+   "to": "workspaces",
+   "label": "belongs to",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "workflows_ig_accounts",
+   "from": "workflows",
+   "to": "ig_accounts",
+   "label": "on account",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "workflow_steps_workflows",
+   "from": "workflow_steps",
+   "to": "workflows",
+   "label": "step of",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "contacts_ig_accounts",
+   "from": "contacts",
+   "to": "ig_accounts",
+   "label": "of account",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "runs_workflows",
+   "from": "runs",
+   "to": "workflows",
+   "label": "runs",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "runs_contacts",
+   "from": "runs",
+   "to": "contacts",
+   "label": "for",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "run_steps_runs",
+   "from": "run_steps",
+   "to": "runs",
+   "label": "ledger of",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "jobs_runs",
+   "from": "jobs",
+   "to": "runs",
+   "label": "advances",
+   "fromCardinality": "many",
+   "toCardinality": "one",
+   "fromOptional": true
+  },
+  {
+   "id": "rate_buckets_ig_accounts",
+   "from": "rate_buckets",
+   "to": "ig_accounts",
+   "label": "limits",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "Keys that keep reels apart",
+   "items": [
+    "workflows: unique (ig_account_id, media_id) where status = live",
+    "workflow_steps: unique (workflow_id, version, position), position 1\u20134",
+    "runs: unique comment_id, so one run and one greeting per comment"
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "Pipeline tables",
+   "items": [
+    "raw_events: partitioned by day, kept 14 days, unique dedup_key",
+    "jobs: one table, one queue column; index (queue, state, run_at)",
+    "rate_buckets: one row per account and Meta limit"
+   ]
+  },
+  {
+   "dot": "emerald",
+   "title": "Privacy",
+   "items": [
+    "token_enc: AES-GCM, key from env, never logged",
+    "contacts and raw_events deleted on Meta data-deletion callback"
+   ]
+  }
+ ]
+}

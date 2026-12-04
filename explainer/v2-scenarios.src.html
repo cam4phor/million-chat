@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en" data-register="blueprint">
+<head>
+<title>million-chat: the 34 scenarios the build must pass</title>
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<style>
+.grid32 { display:grid; grid-template-columns:repeat(17,minmax(0,1fr)); gap:6px; max-width:760px; }
+.sq { aspect-ratio:1; display:flex; align-items:center; justify-content:center; font-size:13px; text-decoration:none; color:var(--text); border:1.5px solid var(--border-bright); border-radius:4px; }
+.sq.go { background:var(--accent-dim); border-color:var(--accent); }
+.sq.none { background:none; border-style:dotted; }
+.sq.wait { background:repeating-linear-gradient(45deg,var(--accent-dim) 0 3px,transparent 3px 7px); }
+.sq.stop { border-style:dashed; border-color:var(--warn,#c96); }
+.key { display:flex; flex-wrap:wrap; gap:var(--s-3); margin-top:var(--s-3); font-size:14px; color:var(--text-dim); }
+.key span { display:inline-flex; align-items:center; gap:6px; }
+.key .sq { width:16px; height:16px; }
+.sc .hd { display:flex; justify-content:space-between; align-items:center; margin:0; }
+.sc h3 { margin:var(--s-1) 0 var(--s-2); }
+.tl { margin:0; padding-left:1.4em; }
+.tl li { margin:2px 0; }
+.res { margin:var(--s-2) 0 0; padding:var(--s-2) 0 0 1.2em; border-top:1px solid var(--border-bright); }
+.res li { margin:2px 0; font-weight:600; }
+.sc.none .res li, .sc.none h3 { color:var(--text-dim); }
+.sc.stop { border-style:dashed; }
+.rule { margin:var(--s-2) 0 0; font-size:13px; color:var(--text-dim); }
+</style>
+</head>
+<body>
+<nav class="ve-toc" aria-label="Sections"><div><a href="#all">All 34</a><a href="#normal">Normal</a><a href="#taps">Taps</a><a href="#window">Window</a><a href="#repeat">Repeat</a><a href="#pause">Pause</a><a href="#ops">Operations</a></div><span class="pos"></span></nav>
+<main>
+  <header>
+    <p class="eyebrow">million-chat v2 · design draft 7, frozen · §8.9 · 4 Dec 2026</p>
+    <h1>34 timelines the build must pass; each becomes a test</h1>
+    <p class="lead">Each scenario is one thing that can happen to a commenter or the system. <b>Check the expected result as the product owner: is this what should happen?</b> A row you disagree with is a one-line change before its test is written.</p>
+  </header>
+
+  <section id="all">
+    <figure>
+      <div class="grid32" role="list" aria-label="All 34 scenarios by outcome"><a class="sq go" href="#s1" title="S1: Follower gets the link">1</a><a class="sq go" href="#s2" title="S2: Non-follower still gets the link">2</a><a class="sq go" href="#s3" title="S3: No slot for the follow check">3</a><a class="sq go" href="#s4" title="S4: Public-reply bucket full">4</a><a class="sq go" href="#s5" title="S5: Tap during the greeting call">5</a><a class="sq go" href="#s6" title="S6: Delivered greeting retried">6</a><a class="sq stop" href="#s7" title="S7: Refusal text not recognised">7</a><a class="sq none" href="#s8" title="S8: Double tap">8</a><a class="sq none" href="#s9" title="S9: Old button tapped">9</a><a class="sq go" href="#s10" title="S10: DM while the greeting waits in line">10</a><a class="sq go" href="#s11" title="S11: DM greeting lost">11</a><a class="sq go" href="#s12" title="S12: Window closes before the DM greeting">12</a><a class="sq stop" href="#s13" title="S13: Window closes before the link">13</a><a class="sq go" href="#s14" title="S14: Comment after a recent DM">14</a><a class="sq none" href="#s15" title="S15: Repeat comment too soon">15</a><a class="sq go" href="#s16" title="S16: Repeat comment after expiry">16</a><a class="sq none" href="#s17" title="S17: Repeat comment after Done">17</a><a class="sq wait" href="#s18" title="S18: Comments while paused">18</a><a class="sq wait" href="#s19" title="S19: Pause during a call">19</a><a class="sq wait" href="#s20" title="S20: Tap while paused">20</a><a class="sq stop" href="#s21" title="S21: Pause outlasts the deadline">21</a><a class="sq stop" href="#s22" title="S22: Workflow unpublished">22</a><a class="sq wait" href="#s23" title="S23: Throttle on one account">23</a><a class="sq go" href="#s24" title="S24: Two dispatcher ticks">24</a><a class="sq go" href="#s25" title="S25: Keyword shared by 3 reels">25</a><a class="sq none" href="#s26" title="S26: Our own message echoed">26</a><a class="sq go" href="#s27" title="S27: 2-hour unsubscribe">27</a><a class="sq stop" href="#s28" title="S28: Tap lost in the outage">28</a><a class="sq stop" href="#s29" title="S29: Worker dies mid-call">29</a><a class="sq stop" href="#s30" title="S30: Person deletes their data">30</a><a class="sq go" href="#s31" title="S31: DM keyword answers the follow ask">31</a><a class="sq none" href="#s32" title="S32: DM keyword during the greeting call">32</a><a class="sq go" href="#s33" title="S33: DM greeting uncertain but delivered">33</a><a class="sq go" href="#s34" title="S34: Repeat comment: greeting in requests">34</a></div>
+      <div class="key"><span><i class="sq go"></i>moves on: 17</span><span><i class="sq none"></i>no change: 6</span><span><i class="sq wait"></i>waits: 4</span><span><i class="sq stop"></i>stops or fails: 7</span></div>
+      <figcaption>17 of 34 move the run forward; the other 17 hold, ignore, or end it. S33 and S34 came from your review of S11 and S15.</figcaption>
+    </figure>
+  </section>
+
+  <section id="normal">
+    <h2>Normal path: everyone who taps gets the link</h2>
+    <figure>
+    <div class="cases">
+      <div class="case sc go" id="s1" data-st="ok">
+        <p class="hd"><b>S1</b><span class="chip ok">moves on</span></p>
+        <h3>Follower gets the link</h3>
+        <ol class="tl"><li>Comment</li><li>greeting</li><li>tap</li><li>follow check says follows</li><li>link</li></ol>
+        <ul class="res"><li>Done</li><li>one greeting, one link</li></ul>
+        <p class="rule">Rule: §8.4</p>
+      </div>
+      <div class="case sc go" id="s2" data-st="ok">
+        <p class="hd"><b>S2</b><span class="chip ok">moves on</span></p>
+        <h3>Non-follower still gets the link</h3>
+        <ol class="tl"><li>Same, but follow check says not following</li><li>follow ask</li><li>tap &quot;Done&quot;</li></ol>
+        <ul class="res"><li>Link sent whatever the answer</li><li>Done</li></ul>
+        <p class="rule">Rule: §4.1 item 5</p>
+      </div>
+      <div class="case sc go" id="s3" data-st="ok">
+        <p class="hd"><b>S3</b><span class="chip ok">moves on</span></p>
+        <h3>No slot for the follow check</h3>
+        <ol class="tl"><li>Follow check has no free slot within 5 s</li></ol>
+        <ul class="res"><li>Follow ask sent instead</li><li>no check</li></ul>
+        <p class="rule">Rule: step table</p>
+      </div>
+      <div class="case sc go" id="s4" data-st="ok">
+        <p class="hd"><b>S4</b><span class="chip ok">moves on</span></p>
+        <h3>Public-reply bucket full</h3>
+        <ol class="tl"><li>Public-reply bucket full when the reply is due</li></ol>
+        <ul class="res"><li>Reply skipped &quot;skipped (pace)&quot;</li><li>run continues</li></ul>
+        <p class="rule">Rule: step table</p>
+      </div>
+    </div>
+    <figcaption>4 scenarios. Left column: what happens, in order. Below the line: the expected result.</figcaption>
+    </figure>
+  </section>
+  <section id="taps">
+    <h2>Taps and retries: a tap proves delivery, and old taps do nothing</h2>
+    <figure>
+    <div class="cases">
+      <div class="case sc go" id="s5" data-st="ok">
+        <p class="hd"><b>S5</b><span class="chip ok">moves on</span></p>
+        <h3>Tap during the greeting call</h3>
+        <ol class="tl"><li>Person taps while the greeting call is still in Calling</li></ol>
+        <ul class="res"><li>Greeting recorded sent</li><li>next step queued</li><li>the late T4b does nothing</li></ul>
+        <p class="rule">Rule: <code>advance</code> row 1, T4b guard</p>
+      </div>
+      <div class="case sc go" id="s6" data-st="ok">
+        <p class="hd"><b>S6</b><span class="chip ok">moves on</span></p>
+        <h3>Delivered greeting retried</h3>
+        <ol class="tl"><li>Greeting returns code 1 but was delivered</li><li>Retry</li><li>Meta says &quot;already has a reply&quot;</li><li>person taps the first button</li></ol>
+        <ul class="res"><li>Retry recorded as sent</li><li>the tap matches run and step, run moves on</li></ul>
+        <p class="rule">Rule: §8.7, <code>advance</code> row 1</p>
+      </div>
+      <div class="case sc stop" id="s7" data-st="warn">
+        <p class="hd"><b>S7</b><span class="chip warn">stops or fails</span></p>
+        <h3>Refusal text not recognised</h3>
+        <ol class="tl"><li>As S6, but the refusal text is not recognised</li></ol>
+        <ul class="res"><li>Run Failed</li><li>the tap still recovers it</li></ul>
+        <p class="rule">Rule: §8.5, <code>advance</code> row 1</p>
+      </div>
+      <div class="case sc none" id="s8" data-st="neutral">
+        <p class="hd"><b>S8</b><span class="chip neutral">no change</span></p>
+        <h3>Double tap</h3>
+        <ol class="tl"><li>Person taps the same button twice</li></ol>
+        <ul class="res"><li>Second tap: step already passed → no change</li></ul>
+        <p class="rule">Rule: <code>advance</code> row 5</p>
+      </div>
+      <div class="case sc none" id="s9" data-st="neutral">
+        <p class="hd"><b>S9</b><span class="chip neutral">no change</span></p>
+        <h3>Old button tapped</h3>
+        <ol class="tl"><li>Person taps the old greeting button while waiting on the follow ask</li></ol>
+        <ul class="res"><li>Step mismatch → no change</li></ul>
+        <p class="rule">Rule: <code>advance</code> row 5</p>
+      </div>
+    </div>
+    <figcaption>5 scenarios. Left column: what happens, in order. Below the line: the expected result.</figcaption>
+    </figure>
+  </section>
+  <section id="window">
+    <h2>Window and DMs: an open window turns the greeting into a DM; a lost one is checked and re-sent once</h2>
+    <figure>
+    <div class="cases">
+      <div class="case sc go" id="s10" data-st="ok">
+        <p class="hd"><b>S10</b><span class="chip ok">moves on</span></p>
+        <h3>DM while the greeting waits in line</h3>
+        <ol class="tl"><li>Greeting is days back in line; person DMs &quot;LINK&quot;</li></ol>
+        <ul class="res"><li>Window open → greeting goes as a DM, no button, then next step</li></ul>
+        <p class="rule">Rule: <code>advance</code> row 2</p>
+      </div>
+      <div class="case sc go" id="s11" data-st="ok">
+        <p class="hd"><b>S11</b><span class="chip ok">moves on</span></p>
+        <h3>DM greeting lost</h3>
+        <ol class="tl"><li>Greeting sent as a DM returns code 1; it did not arrive</li></ol>
+        <ul class="res"><li>Delivery check after 30 s finds no greeting → greeting sent once more</li><li>a code 1 on that re-send → Uncertain, Failed</li></ul>
+        <p class="rule">Rule: §8.4 Check, §8.7</p>
+      </div>
+      <div class="case sc go" id="s33" data-st="ok">
+        <p class="hd"><b>S33</b><span class="chip ok">moves on</span></p>
+        <h3>DM greeting uncertain but delivered</h3>
+        <ol class="tl"><li>Greeting sent as a DM returns code 1, but it did arrive</li></ol>
+        <ul class="res"><li>Delivery check finds it → greeting recorded sent, next step</li><li>no second greeting</li></ul>
+        <p class="rule">Rule: §8.4 Check</p>
+      </div>
+      <div class="case sc go" id="s12" data-st="ok">
+        <p class="hd"><b>S12</b><span class="chip ok">moves on</span></p>
+        <h3>Window closes before the DM greeting</h3>
+        <ol class="tl"><li>Greeting moved to the DM path, then the window closes before it is sent</li></ol>
+        <ul class="res"><li>Back to the private-reply line, place kept, if <code>commented_at</code> + 6.5 days is ahead</li></ul>
+        <p class="rule">Rule: step table</p>
+      </div>
+      <div class="case sc stop" id="s13" data-st="warn">
+        <p class="hd"><b>S13</b><span class="chip warn">stops or fails</span></p>
+        <h3>Window closes before the link</h3>
+        <ol class="tl"><li>Window closes while the link is queued</li></ol>
+        <ul class="res"><li>Link Expired</li><li>a later DM &quot;LINK&quot; opens a window and tries the link again</li></ul>
+        <p class="rule">Rule: step table, <code>advance</code> row 4</p>
+      </div>
+      <div class="case sc go" id="s14" data-st="ok">
+        <p class="hd"><b>S14</b><span class="chip ok">moves on</span></p>
+        <h3>Comment after a recent DM</h3>
+        <ol class="tl"><li>Person DMed 3 h ago, then comments on another reel</li></ol>
+        <ul class="res"><li>Greeting as a DM at once, then next step</li></ul>
+        <p class="rule">Rule: §4.1 item 13</p>
+      </div>
+      <div class="case sc go" id="s31" data-st="ok">
+        <p class="hd"><b>S31</b><span class="chip ok">moves on</span></p>
+        <h3>DM keyword answers the follow ask</h3>
+        <ol class="tl"><li>Person DMs &quot;LINK&quot; while waiting on the follow ask</li></ol>
+        <ul class="res"><li>Counts as the answer → link</li></ul>
+        <p class="rule">Rule: <code>advance</code> row 3</p>
+      </div>
+      <div class="case sc none" id="s32" data-st="neutral">
+        <p class="hd"><b>S32</b><span class="chip neutral">no change</span></p>
+        <h3>DM keyword during the greeting call</h3>
+        <ol class="tl"><li>Person DMs &quot;LINK&quot; while the greeting call is in Calling</li></ol>
+        <ul class="res"><li>No change</li><li>the greeting arrives with its button</li></ul>
+        <p class="rule">Rule: <code>advance</code> row 5</p>
+      </div>
+    </div>
+    <figcaption>8 scenarios. Left column: what happens, in order. Below the line: the expected result.</figcaption>
+    </figure>
+  </section>
+  <section id="repeat">
+    <h2>Repeat comments: a second comment can mean they never got it</h2>
+    <figure>
+    <div class="cases">
+      <div class="case sc none" id="s15" data-st="neutral">
+        <p class="hd"><b>S15</b><span class="chip neutral">no change</span></p>
+        <h3>Repeat comment too soon</h3>
+        <ol class="tl"><li>Second comment while the greeting is still in line, or was sent less than 1 h ago, or is being sent</li></ol>
+        <ul class="res"><li>In line: greeting moves to the new comment, place kept, one greeting</li><li>otherwise logged &quot;repeat&quot;, nothing sent</li></ul>
+        <p class="rule">Rule: T2</p>
+      </div>
+      <div class="case sc go" id="s34" data-st="ok">
+        <p class="hd"><b>S34</b><span class="chip ok">moves on</span></p>
+        <h3>Repeat comment: greeting in requests</h3>
+        <ol class="tl"><li>Greeting sent 2 h ago, not tapped (it sits in message requests); person comments again</li></ol>
+        <ul class="res"><li>Greeting sent once more as a private reply to the new comment</li><li>a third comment → &quot;repeat&quot;</li><li>a tap on either button moves the run on</li></ul>
+        <p class="rule">Rule: T2, <code>advance</code> row 1</p>
+      </div>
+      <div class="case sc go" id="s16" data-st="ok">
+        <p class="hd"><b>S16</b><span class="chip ok">moves on</span></p>
+        <h3>Repeat comment after expiry</h3>
+        <ol class="tl"><li>Second comment after the run expired before the link</li></ol>
+        <ul class="res"><li>Run restarts on the new comment with a new greeting</li></ul>
+        <p class="rule">Rule: T2</p>
+      </div>
+      <div class="case sc none" id="s17" data-st="neutral">
+        <p class="hd"><b>S17</b><span class="chip neutral">no change</span></p>
+        <h3>Repeat comment after Done</h3>
+        <ol class="tl"><li>Second comment after Done</li></ol>
+        <ul class="res"><li>Logged &quot;repeat&quot;</li></ul>
+        <p class="rule">Rule: T2</p>
+      </div>
+    </div>
+    <figcaption>4 scenarios. Left column: what happens, in order. Below the line: the expected result.</figcaption>
+    </figure>
+  </section>
+  <section id="pause">
+    <h2>Pause and unpublish: paused runs wait in Held, in order</h2>
+    <figure>
+    <div class="cases">
+      <div class="case sc wait" id="s18" data-st="info">
+        <p class="hd"><b>S18</b><span class="chip info">waits</span></p>
+        <h3>Comments while paused</h3>
+        <ol class="tl"><li>Workflow paused with runs queued; new comments arrive; then resumed</li></ol>
+        <ul class="res"><li>All wait in Held, new ones included</li><li>resume keeps arrival order</li></ul>
+        <p class="rule">Rule: <code>enqueue</code>, §8.5</p>
+      </div>
+      <div class="case sc wait" id="s19" data-st="info">
+        <p class="hd"><b>S19</b><span class="chip info">waits</span></p>
+        <h3>Pause during a call</h3>
+        <ol class="tl"><li>Workflow paused while a greeting is in Calling</li></ol>
+        <ul class="res"><li>Call finishes and is recorded</li><li>next step goes to Held</li></ul>
+        <p class="rule">Rule: T4b, <code>enqueue</code></p>
+      </div>
+      <div class="case sc wait" id="s20" data-st="info">
+        <p class="hd"><b>S20</b><span class="chip info">waits</span></p>
+        <h3>Tap while paused</h3>
+        <ol class="tl"><li>Person taps while the workflow is paused</li></ol>
+        <ul class="res"><li>Step recorded sent</li><li>next step goes to Held</li></ul>
+        <p class="rule">Rule: <code>advance</code> row 1, <code>enqueue</code></p>
+      </div>
+      <div class="case sc stop" id="s21" data-st="warn">
+        <p class="hd"><b>S21</b><span class="chip warn">stops or fails</span></p>
+        <h3>Pause outlasts the deadline</h3>
+        <ol class="tl"><li>Pause lasts past a held greeting&#x27;s deadline</li></ol>
+        <ul class="res"><li>Sweeper expires it</li></ul>
+        <p class="rule">Rule: §8.5</p>
+      </div>
+      <div class="case sc stop" id="s22" data-st="warn">
+        <p class="hd"><b>S22</b><span class="chip warn">stops or fails</span></p>
+        <h3>Workflow unpublished</h3>
+        <ol class="tl"><li>Workflow unpublished; person later DMs &quot;LINK&quot; or comments</li></ol>
+        <ul class="res"><li>Runs Expired</li><li>DM → no change</li><li>comment → <code>no_workflow</code></li></ul>
+        <p class="rule">Rule: §8.2, <code>advance</code> row 5</p>
+      </div>
+    </div>
+    <figcaption>5 scenarios. Left column: what happens, in order. Below the line: the expected result.</figcaption>
+    </figure>
+  </section>
+  <section id="ops">
+    <h2>Operations: one account&#x27;s trouble never stops another</h2>
+    <figure>
+    <div class="cases">
+      <div class="case sc wait" id="s23" data-st="info">
+        <p class="hd"><b>S23</b><span class="chip info">waits</span></p>
+        <h3>Throttle on one account</h3>
+        <ol class="tl"><li>Code 4 on the greeting bucket of account A</li></ol>
+        <ul class="res"><li>A&#x27;s greeting bucket paused, rate halved</li><li>account B unaffected</li></ul>
+        <p class="rule">Rule: §8.6</p>
+      </div>
+      <div class="case sc go" id="s24" data-st="ok">
+        <p class="hd"><b>S24</b><span class="chip ok">moves on</span></p>
+        <h3>Two dispatcher ticks</h3>
+        <ol class="tl"><li>Two replicas start the dispatcher tick at the same time</li></ol>
+        <ul class="res"><li>One takes the advisory lock</li><li>the other exits</li></ul>
+        <p class="rule">Rule: §5.3</p>
+      </div>
+      <div class="case sc go" id="s25" data-st="ok">
+        <p class="hd"><b>S25</b><span class="chip ok">moves on</span></p>
+        <h3>Keyword shared by 3 reels</h3>
+        <ol class="tl"><li>DM &quot;LINK&quot; where 3 reels use LINK; person taps Reel B&#x27;s card; another taps a 2-day-old card</li></ol>
+        <ul class="res"><li>Picker sent</li><li>Reel B run created after the greeting</li><li>old card rejected</li></ul>
+        <p class="rule">Rule: §8.2</p>
+      </div>
+      <div class="case sc none" id="s26" data-st="neutral">
+        <p class="hd"><b>S26</b><span class="chip neutral">no change</span></p>
+        <h3>Our own message echoed</h3>
+        <ol class="tl"><li>Our greeting text says &quot;DM me LINK&quot;; Meta sends its echo</li></ol>
+        <ul class="res"><li>Echo dropped in T1</li><li>no window, no keyword</li></ul>
+        <p class="rule">Rule: T1</p>
+      </div>
+      <div class="case sc go" id="s27" data-st="ok">
+        <p class="hd"><b>S27</b><span class="chip ok">moves on</span></p>
+        <h3>2-hour unsubscribe</h3>
+        <ol class="tl"><li>App unsubscribed for 2 h, then resubscribed</li></ol>
+        <ul class="res"><li>Comments from the gap backfilled once</li><li>deadlines from <code>commented_at</code></li></ul>
+        <p class="rule">Rule: §8.8</p>
+      </div>
+      <div class="case sc stop" id="s28" data-st="warn">
+        <p class="hd"><b>S28</b><span class="chip warn">stops or fails</span></p>
+        <h3>Tap lost in the outage</h3>
+        <ol class="tl"><li>A tap is lost during the outage</li></ol>
+        <ul class="res"><li>Run stays Waiting</li><li>a second tap or a DM &quot;LINK&quot; recovers it</li><li>else Expired after 7 days</li></ul>
+        <p class="rule">Rule: §8.8, <code>advance</code> rows 1 and 3</p>
+      </div>
+      <div class="case sc stop" id="s29" data-st="warn">
+        <p class="hd"><b>S29</b><span class="chip warn">stops or fails</span></p>
+        <h3>Worker dies mid-call</h3>
+        <ol class="tl"><li>Worker dies during the link call</li></ol>
+        <ul class="res"><li>After 2 min: &quot;delivery uncertain&quot;, Failed</li><li>creator may Replay</li></ul>
+        <p class="rule">Rule: §8.5</p>
+      </div>
+      <div class="case sc stop" id="s30" data-st="warn">
+        <p class="hd"><b>S30</b><span class="chip warn">stops or fails</span></p>
+        <h3>Person deletes their data</h3>
+        <ol class="tl"><li>Meta data-deletion callback for a person with a queued run</li></ol>
+        <ul class="res"><li>T4a finds no contact → Expired</li><li>Meta is not called</li></ul>
+        <p class="rule">Rule: T4a, §9.5</p>
+      </div>
+    </div>
+    <figcaption>8 scenarios. Left column: what happens, in order. Below the line: the expected result.</figcaption>
+    </figure>
+  </section>
+
+  <section id="next">
+    <h2>A new edge case becomes S35 and a test</h2>
+    <p>Source: §8.9 of the design doc. Rules column names the section or the <code>advance</code> row that decides the result.</p>
+  </section>
+</main>
+</body>
+</html>

@@ -1,0 +1,538 @@
+{
+ "schema_version": 1,
+ "diagram_type": "erd",
+ "meta": {
+  "title": "million-chat v2 data model, draft 7",
+  "locale": "en",
+  "output": ".archify/lld-million-chat-d7-20261204-120000/lld-erd.html",
+  "quality_profile": "standard"
+ },
+ "layout": {
+  "mode": "grid"
+ },
+ "entities": [
+  {
+   "id": "users",
+   "row": 0,
+   "col": 0,
+   "tag": "tenancy",
+   "attributes": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "key": "pk"
+    },
+    {
+     "name": "google_sub",
+     "type": "text",
+     "key": "uk"
+    },
+    {
+     "name": "email",
+     "type": "text",
+     "key": "uk"
+    },
+    {
+     "name": "password_hash",
+     "type": "text"
+    }
+   ],
+   "label": "users"
+  },
+  {
+   "id": "workspaces",
+   "row": 1,
+   "col": 0,
+   "tag": "tenancy",
+   "attributes": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "key": "pk"
+    },
+    {
+     "name": "owner_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "users.id"
+    }
+   ],
+   "label": "workspaces"
+  },
+  {
+   "id": "ig_accounts",
+   "row": 2,
+   "col": 0,
+   "tag": "tenancy",
+   "attributes": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "key": "pk"
+    },
+    {
+     "name": "workspace_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "workspaces.id"
+    },
+    {
+     "name": "ig_user_id",
+     "type": "text",
+     "key": "uk"
+    },
+    {
+     "name": "token_enc",
+     "type": "bytea"
+    },
+    {
+     "name": "token_expires_at",
+     "type": "timestamptz"
+    },
+    {
+     "name": "status",
+     "type": "text"
+    },
+    {
+     "name": "last_subscribed_ok",
+     "type": "timestamptz"
+    }
+   ],
+   "label": "ig_accounts"
+  },
+  {
+   "id": "workflows",
+   "row": 0,
+   "col": 1,
+   "tag": "automation",
+   "attributes": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "key": "pk"
+    },
+    {
+     "name": "ig_account_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "ig_accounts.id"
+    },
+    {
+     "name": "media_id",
+     "type": "text"
+    },
+    {
+     "name": "draft_steps",
+     "type": "jsonb"
+    },
+    {
+     "name": "live_steps",
+     "type": "jsonb"
+    },
+    {
+     "name": "keywords",
+     "type": "text[]"
+    },
+    {
+     "name": "dm_keyword",
+     "type": "text"
+    },
+    {
+     "name": "status",
+     "type": "text"
+    }
+   ],
+   "label": "workflows"
+  },
+  {
+   "id": "contacts",
+   "row": 1,
+   "col": 1,
+   "tag": "automation",
+   "attributes": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "key": "pk"
+    },
+    {
+     "name": "ig_account_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "ig_accounts.id"
+    },
+    {
+     "name": "ig_user_id",
+     "type": "text"
+    },
+    {
+     "name": "username",
+     "type": "text"
+    },
+    {
+     "name": "window_until",
+     "type": "timestamptz"
+    },
+    {
+     "name": "last_run_at",
+     "type": "timestamptz"
+    }
+   ],
+   "label": "contacts"
+  },
+  {
+   "id": "comments",
+   "row": 2,
+   "col": 1,
+   "tag": "automation",
+   "attributes": [
+    {
+     "name": "comment_id",
+     "type": "text",
+     "key": "pk"
+    },
+    {
+     "name": "ig_account_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "ig_accounts.id"
+    },
+    {
+     "name": "media_id",
+     "type": "text"
+    },
+    {
+     "name": "contact_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "contacts.id"
+    },
+    {
+     "name": "commented_at",
+     "type": "timestamptz"
+    },
+    {
+     "name": "received_at",
+     "type": "timestamptz"
+    },
+    {
+     "name": "outcome",
+     "type": "text"
+    }
+   ],
+   "label": "comments"
+  },
+  {
+   "id": "runs",
+   "row": 0,
+   "col": 2,
+   "tag": "runs",
+   "attributes": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "key": "pk"
+    },
+    {
+     "name": "workflow_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "workflows.id"
+    },
+    {
+     "name": "contact_id",
+     "type": "uuid",
+     "key": "fk",
+     "references": "contacts.id"
+    },
+    {
+     "name": "comment_id",
+     "type": "text",
+     "key": "fk",
+     "references": "comments.comment_id"
+    },
+    {
+     "name": "steps",
+     "type": "jsonb"
+    },
+    {
+     "name": "state",
+     "type": "text"
+    },
+    {
+     "name": "step",
+     "type": "smallint"
+    },
+    {
+     "name": "attempt",
+     "type": "int"
+    },
+    {
+     "name": "limit_kind",
+     "type": "text"
+    },
+    {
+     "name": "due_at",
+     "type": "timestamptz"
+    },
+    {
+     "name": "button_sent_at",
+     "type": "timestamptz"
+    },
+    {
+     "name": "greeting_resent",
+     "type": "bool",
+     "change": "added"
+    }
+   ],
+   "label": "runs"
+  },
+  {
+   "id": "run_steps",
+   "row": 1,
+   "col": 2,
+   "tag": "runs",
+   "attributes": [
+    {
+     "name": "run_id",
+     "type": "uuid",
+     "key": [
+      "pk",
+      "fk"
+     ],
+     "references": "runs.id"
+    },
+    {
+     "name": "step",
+     "type": "smallint",
+     "key": "pk"
+    },
+    {
+     "name": "attempt",
+     "type": "int",
+     "key": "pk"
+    },
+    {
+     "name": "state",
+     "type": "text"
+    },
+    {
+     "name": "meta_error_code",
+     "type": "int"
+    },
+    {
+     "name": "meta_error_subcode",
+     "type": "int"
+    }
+   ],
+   "label": "run_steps"
+  },
+  {
+   "id": "rate_buckets",
+   "row": 2,
+   "col": 2,
+   "tag": "runs",
+   "attributes": [
+    {
+     "name": "ig_account_id",
+     "type": "uuid",
+     "key": [
+      "pk",
+      "fk"
+     ],
+     "references": "ig_accounts.id"
+    },
+    {
+     "name": "limit_kind",
+     "type": "text",
+     "key": "pk"
+    },
+    {
+     "name": "rate",
+     "type": "int"
+    },
+    {
+     "name": "ceiling",
+     "type": "int"
+    },
+    {
+     "name": "next_slot",
+     "type": "timestamptz"
+    },
+    {
+     "name": "paused_until",
+     "type": "timestamptz"
+    },
+    {
+     "name": "busy_clean_hours",
+     "type": "int"
+    }
+   ],
+   "label": "rate_buckets"
+  },
+  {
+   "id": "message_dedup",
+   "row": 0,
+   "col": 3,
+   "tag": "ingest",
+   "attributes": [
+    {
+     "name": "mid",
+     "type": "text",
+     "key": "pk"
+    },
+    {
+     "name": "seen_at",
+     "type": "timestamptz"
+    }
+   ],
+   "label": "message_dedup"
+  },
+  {
+   "id": "dead_letters",
+   "row": 1,
+   "col": 3,
+   "tag": "ingest",
+   "attributes": [
+    {
+     "name": "id",
+     "type": "bigint",
+     "key": "pk"
+    },
+    {
+     "name": "payload",
+     "type": "jsonb"
+    },
+    {
+     "name": "error",
+     "type": "text"
+    },
+    {
+     "name": "received_at",
+     "type": "timestamptz"
+    }
+   ],
+   "label": "dead_letters"
+  }
+ ],
+ "relationships": [
+  {
+   "id": "ws_u",
+   "from": "workspaces",
+   "to": "users",
+   "label": "owned by",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "ia_ws",
+   "from": "ig_accounts",
+   "to": "workspaces",
+   "label": "belongs to",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "wf_ia",
+   "from": "workflows",
+   "to": "ig_accounts",
+   "label": "on account",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "ct_ia",
+   "from": "contacts",
+   "to": "ig_accounts",
+   "label": "of account",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "cm_ia",
+   "from": "comments",
+   "to": "ig_accounts",
+   "label": "on account",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "cm_ct",
+   "from": "comments",
+   "to": "contacts",
+   "label": "by",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "rn_wf",
+   "from": "runs",
+   "to": "workflows",
+   "label": "runs",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "rn_ct",
+   "from": "runs",
+   "to": "contacts",
+   "label": "for",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "rn_cm",
+   "from": "runs",
+   "to": "comments",
+   "label": "started by",
+   "fromCardinality": "many",
+   "toCardinality": "one",
+   "fromOptional": true
+  },
+  {
+   "id": "rs_rn",
+   "from": "run_steps",
+   "to": "runs",
+   "label": "ledger of",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  },
+  {
+   "id": "rb_ia",
+   "from": "rate_buckets",
+   "to": "ig_accounts",
+   "label": "limits",
+   "fromCardinality": "many",
+   "toCardinality": "one"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "Keys that keep reels and people apart",
+   "items": [
+    "workflows: unique (ig_account_id, media_id)",
+    "contacts: unique (ig_account_id, ig_user_id)",
+    "runs: unique (workflow_id, contact_id); partial index on Queued",
+    "runs.state: Queued, Held, Dispatched, Calling, Waiting, Done, Failed, Expired"
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "Removed in draft 7",
+   "items": [
+    "tap_token and tap_pending_step: a tap proves delivery",
+    "comments.run_id and runs.channel: derived",
+    "clean_since \u2192 busy_clean_hours"
+   ]
+  },
+  {
+   "dot": "emerald",
+   "title": "River",
+   "items": [
+    "river_job is River's own table; jobs carry run_id and attempt",
+    "The runs row is the only record of a step"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "million-chat v2 (proposed): one Go binary + Postgres in Docker",
+    "output": ".archify/architecture-million-chat-v2-20261204-014452/million-chat-v2.html",
+    "quality_profile": "showcase",
+    "locale": "en"
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    { "id": "commenter", "type": "external", "label": "Commenter", "sublabel": "comments, taps button" },
+    { "id": "meta-hooks", "type": "cloud", "label": "Meta webhooks", "sublabel": "at-least-once, 36 h retry" },
+    { "id": "tunnel", "type": "security", "label": "cloudflared", "sublabel": "public HTTPS", "tag": "container" },
+    { "id": "ingest", "type": "backend", "label": "ingest role", "sublabel": "HMAC, insert, then 200", "tag": "no 200 before disk", "emphasis": true,
+      "explanation": "Verifies X-Hub-Signature-256, inserts the raw event with a unique key (entry id + field + comment or message id), and answers 200 only after the commit. If Postgres is down it answers 503 and Meta's retries act as the buffer." },
+    { "id": "pg", "type": "database", "label": "Postgres 17", "sublabel": "events, jobs, automations", "tag": "named volume",
+      "explanation": "One store for everything: raw_events partitioned by day, jobs queue (SKIP LOCKED), automations keyed by (ig_account_id, media_id), contacts, creators with encrypted tokens. Unique (comment_id) stops a second private reply." },
+    { "id": "router", "type": "backend", "label": "router role", "sublabel": "account + reel id to automation",
+      "explanation": "Matches each comment by (ig_account_id, media_id) from the webhook payload, never by caption or keyword alone. A button payload carries automation_id + media_id + comment_id, so a tap always returns to the right reel." },
+    { "id": "sender", "type": "backend", "label": "sender role", "sublabel": "per-creator token buckets",
+      "explanation": "Takes due jobs with SKIP LOCKED. One bucket per creator and per kind: private reply (default 200/h, hard cap 750/h), DM, public reply (sampled). Backs off on 4/17/613/80002 and on 2534001. Expires greetings at 6.5 days." },
+    { "id": "graph", "type": "cloud", "label": "Graph API", "sublabel": "per-account limits" },
+    { "id": "creator", "type": "external", "label": "Creator", "sublabel": "builds automations" },
+    { "id": "web", "type": "frontend", "label": "Builder UI", "sublabel": "reel picker + 4 steps" }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "Docker Compose on your Mac", "wraps": ["tunnel", "ingest", "pg", "router", "sender", "web"] }
+  ],
+  "connections": [
+    { "id": "c-comment", "from": "commenter", "to": "meta-hooks", "label": "comments / taps", "variant": "emphasis" },
+    { "id": "c-post", "from": "meta-hooks", "to": "tunnel", "label": "POST /webhook", "variant": "emphasis" },
+    { "id": "c-fwd", "from": "tunnel", "to": "ingest", "label": "forwards", "variant": "emphasis" },
+    { "id": "c-insert", "from": "ingest", "to": "pg", "label": "insert, dedupe", "variant": "emphasis" },
+    { "id": "c-route", "from": "router", "to": "pg", "label": "event to job" },
+    { "id": "c-claim", "from": "sender", "to": "pg", "label": "claims due jobs" },
+    { "id": "c-send", "from": "sender", "to": "graph", "label": "reply / DM", "variant": "emphasis" },
+    { "id": "c-dm", "from": "graph", "to": "commenter", "label": "DM + reply", "variant": "emphasis" },
+    { "id": "c-build", "from": "creator", "to": "web", "label": "picks reel" },
+    { "id": "c-save", "from": "web", "to": "pg", "label": "saves automation" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "Two reels never mix", "items": ["Automation key: (ig_account_id, media_id)", "Button payload carries automation + reel id", "One live automation per reel"] },
+    { "dot": "amber", "title": "Meta sets the speed", "items": ["750 private replies/h per account (Meta docs)", "200/h default pace (vendor practice)", "7-day window: expire old greetings"] },
+    { "dot": "emerald", "title": "Fits 2 vCPU / 4 GB", "items": ["Peak ~700 events/s, under 1.2 vCPU (estimate)", "RAM ~2.5–3 GB with Postgres", "~5 GB disk/day before retention"] }
+  ]
+}

@@ -1,0 +1,4 @@
+# Round 2 · Stage 7 · Structural (egm-structural) — Pass with fixes: 0 blockers, 3 major, 9 nits
+Major: 1 L33 "§9.6" should be §9.7. 2 L143 "Meta's 200/h" — 200/h is our choice (§3.2). 3 §9.1 routes missing: Google sign-in + callback, admin login, Instagram connect + OAuth callback, create workflow/draft, unpublish, ledger filter by commenter, account health.
+Nits: 4 limits.yaml scope (§9.4 vs L51). 5 profile_read 200/h missing from §3.2. 6 36 h retry figure not a §3.1 row. 7 unlinked sources (creatorflow.so, riverqueue.com, manychat threads). 8 check /documentation/ URLs. 9 review IDs (M8, B1–B3) unreadable; link report, move process notes. 10 "Weak points" vs "Fixes". 11 "Non-goals (v1)" vs v2. 12 "Wait" used before §8.4; caption for §8.6 table.
+Consistent: step count, capacity arithmetic, other § references.
