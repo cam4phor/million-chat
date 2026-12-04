@@ -164,3 +164,18 @@ func TestWebhook_MessageDedupByMid(t *testing.T) {
 		})
 	}
 }
+
+// A tap delivered on the standby channel (another app holds the
+// conversation) is stored and routed like one on the messaging channel.
+func TestWebhook_StandbyTapRouted(t *testing.T) {
+	w := scenario.New(t)
+	w.Account("creator")
+	item := `{"sender":{"id":"ann"},"recipient":{"id":"creator"},"timestamp":1700000000000,"postback":{"mid":"m-s","payload":"r:1:greeting","title":"Get it"}}`
+	body := fmt.Sprintf(`{"object":"instagram","entry":[{"id":"creator","time":1700000000,"standby":[%s]}]}`, item)
+	if rec := post(w, body, w.Sign(body)); rec.Code != 200 {
+		t.Fatalf("code = %d", rec.Code)
+	}
+	if n := count(t, w, `SELECT count(*) FROM river_job WHERE kind = 'route' AND args->>'source' = 'message'`); n != 1 {
+		t.Fatalf("route jobs = %d, want 1", n)
+	}
+}

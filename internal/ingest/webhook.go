@@ -122,6 +122,10 @@ type entry struct {
 	Time      int64             `json:"time"`
 	Changes   []change          `json:"changes"`
 	Messaging []json.RawMessage `json:"messaging"`
+	// Standby carries the same items when another app connected to the
+	// account holds the conversation (Meta's handover protocol): this app is
+	// then a secondary receiver and gets its taps and DMs only here.
+	Standby []json.RawMessage `json:"standby"`
 }
 
 type change struct {
@@ -255,7 +259,7 @@ func (h *handler) storeEntry(ctx context.Context, tx pgx.Tx, raw json.RawMessage
 			return err
 		}
 	}
-	for _, m := range e.Messaging {
+	for _, m := range append(e.Messaging, e.Standby...) {
 		if err := h.storeMessage(ctx, tx, e.ID, m, now); err != nil {
 			return err
 		}
