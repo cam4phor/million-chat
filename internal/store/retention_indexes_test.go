@@ -12,7 +12,7 @@ func TestRetentionIndexesExist(t *testing.T) {
 	pool := storetest.MigratedDB(t)
 	for _, name := range []string{
 		"runs_comment_idx", "runs_contact_idx", "runs_ended_created_idx",
-		"contacts_idle_idx", "comments_contact_idx", "comments_received_idx", "message_dedup_seen_idx",
+		"contacts_idle_idx", "login_failures_at_idx", "comments_contact_idx", "comments_received_idx", "message_dedup_seen_idx",
 		"dead_letters_received_idx", "run_events_at_idx", "sessions_last_seen_idx", "oauth_states_created_idx",
 	} {
 		var n int

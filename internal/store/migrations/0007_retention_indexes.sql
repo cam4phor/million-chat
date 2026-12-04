@@ -18,12 +18,13 @@ CREATE INDEX message_dedup_seen_idx ON message_dedup (seen_at);
 CREATE INDEX dead_letters_received_idx ON dead_letters (received_at);
 CREATE INDEX run_events_at_idx ON run_events (at);
 CREATE INDEX sessions_last_seen_idx ON sessions (last_seen_at);
+CREATE INDEX login_failures_at_idx ON login_failures (at);
 CREATE INDEX oauth_states_created_idx ON oauth_states (created_at);
 RESET lock_timeout;
 
 -- +goose Down
 SET lock_timeout = '1s';
-DROP INDEX contacts_idle_idx, oauth_states_created_idx, sessions_last_seen_idx, run_events_at_idx, dead_letters_received_idx,
+DROP INDEX login_failures_at_idx, contacts_idle_idx, oauth_states_created_idx, sessions_last_seen_idx, run_events_at_idx, dead_letters_received_idx,
     message_dedup_seen_idx, comments_received_idx, comments_contact_idx, runs_ended_created_idx,
     runs_contact_idx, runs_comment_idx;
 RESET lock_timeout;
