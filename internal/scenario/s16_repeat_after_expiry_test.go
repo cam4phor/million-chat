@@ -3,6 +3,8 @@ package scenario
 import (
 	"testing"
 	"time"
+
+	"github.com/million-chat/mc/internal/meta/metafake"
 )
 
 // TestS16_RepeatAfterExpiry: a run that expired by deadline before the link
@@ -25,8 +27,15 @@ func TestS16_RepeatAfterExpiry(t *testing.T) {
 			t.Fatalf("outcome = %q, want matched", got)
 		}
 		t.Run("second private reply", func(t *testing.T) {
-			t.Skip("needs Task 9")
 			w.RunFor(time.Minute)
+			calls := w.Meta.Calls()
+			if len(calls) != 1 || calls[0].Kind != metafake.KindPrivateReply || calls[0].CommentID != second {
+				t.Fatalf("calls = %+v, want one private reply to %s", calls, second)
+			}
+			l := w.Ledger(run.ID)
+			if len(l) != 1 || l[0].Step != "greeting" || l[0].Attempt != 2 || l[0].State != "sent" {
+				t.Fatalf("ledger = %+v, want greeting sent at attempt 2", l)
+			}
 		})
 	})
 

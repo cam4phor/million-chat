@@ -25,4 +25,11 @@ const (
 	Code368Pause        = 24 * time.Hour
 	RepeatCommentResend = time.Hour
 	MetaCallDeadline    = 30 * time.Second
+
+	// R25(b)-(c): Retry backoff is 30 s × 2^(attempt−1), capped at 10 min.
+	// Code 190 pauses the account until the token is refreshed or the
+	// account reconnected; "until" is this far ahead.
+	RetryBackoff               = 30 * time.Second
+	RetryBackoffMax            = 10 * time.Minute
+	AccountPauseUntilReconnect = 100 * 365 * 24 * time.Hour
 )

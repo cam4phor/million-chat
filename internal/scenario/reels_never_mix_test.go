@@ -3,6 +3,8 @@ package scenario
 import (
 	"testing"
 	"time"
+
+	"github.com/million-chat/mc/internal/meta/metafake"
 )
 
 // TestReelsNeverMix: one person comments LINK on two reels of one account:
@@ -27,7 +29,23 @@ func TestReelsNeverMix(t *testing.T) {
 	}
 
 	t.Run("private replies", func(t *testing.T) {
-		t.Skip("needs Task 9")
 		w.RunFor(time.Minute)
+		calls := w.Meta.Calls()
+		if len(calls) != 2 {
+			t.Fatalf("calls = %+v, want 2 private replies", calls)
+		}
+		got := map[string]bool{}
+		for _, c := range calls {
+			if c.Kind != metafake.KindPrivateReply || c.IGUserID != "ann" {
+				t.Fatalf("call = %+v", c)
+			}
+			got[c.CommentID] = true
+		}
+		if !got[cA] || !got[cB] {
+			t.Fatalf("replied to %v, want %s and %s", got, cA, cB)
+		}
+		if a, b := w.RunOf(wfA, "ann"), w.RunOf(wfB, "ann"); a.State != "Waiting" || b.State != "Waiting" {
+			t.Fatalf("runs: A %+v B %+v, want both Waiting", a, b)
+		}
 	})
 }

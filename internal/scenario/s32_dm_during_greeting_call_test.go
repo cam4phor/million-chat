@@ -1,6 +1,11 @@
 package scenario
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/million-chat/mc/internal/meta/metafake"
+	"github.com/million-chat/mc/internal/model"
+)
 
 // TestS32_DMDuringGreetingCall: a DM "LINK" while the greeting call is in
 // progress changes nothing; the call's own result decides.
@@ -10,8 +15,7 @@ func TestS32_DMDuringGreetingCall(t *testing.T) {
 	wf, media := w.Reel(acct, ReelOpts{DMKeyword: "LINK"})
 	w.Comment(acct, media, "ann", "link")
 	run := w.RunOf(wf, "ann")
-	// StartStep is wired in Task 9; set the state it would leave.
-	w.exec(`UPDATE runs SET state = 'Calling', call_started_at = $2 WHERE id = $1`, run.ID, w.Clock.Now())
+	finish := w.StartStep(run.ID)
 	before := w.RunOf(wf, "ann")
 
 	w.DM(acct, "ann", "LINK")
@@ -20,7 +24,14 @@ func TestS32_DMDuringGreetingCall(t *testing.T) {
 		t.Fatalf("ledger rows = %d, want 0", n)
 	}
 	t.Run("finish leaves Waiting with button", func(t *testing.T) {
-		t.Skip("needs Task 9")
-		w.StartStep(run.ID)()
+		finish()
+		if got := w.RunOf(wf, "ann"); got.State != model.StateWaiting || got.Step != model.StepGreeting {
+			t.Fatalf("run = %+v, want Waiting on greeting", got)
+		}
+		calls := w.Meta.Calls()
+		if len(calls) != 1 || calls[0].Kind != metafake.KindPrivateReply || len(calls[0].Buttons) != 1 ||
+			calls[0].Buttons[0].Payload != w.Payload(run.ID, model.StepGreeting) {
+			t.Fatalf("calls = %+v, want one private reply with the tap button", calls)
+		}
 	})
 }

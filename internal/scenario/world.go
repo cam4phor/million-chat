@@ -25,6 +25,7 @@ import (
 	"github.com/million-chat/mc/internal/meta/metafake"
 	"github.com/million-chat/mc/internal/model"
 	"github.com/million-chat/mc/internal/router"
+	"github.com/million-chat/mc/internal/store"
 	"github.com/million-chat/mc/internal/store/storetest"
 )
 
@@ -315,37 +316,137 @@ func (w *World) Echo(acct int64, user, text string) {
 	w.workRouteJobs()
 }
 
-// Tick runs a dispatcher tick, then works every released step job, then
-// route jobs. Until Task 10 wires it, it is a no-op on an idle World and
-// fails the test if there is anything to do.
+// Tick runs one dispatcher tick, works every released step job, then route
+// jobs. Until Task 10 swaps in dispatch.Tick, the dispatcher is naive (R25a):
+// every due Queued run whose bucket and `all` row are not paused is released,
+// in created_at order, with no rate.
 func (w *World) Tick() {
 	w.T.Helper()
-	var queued int
-	if err := w.Pool.QueryRow(w.Ctx, `SELECT count(*) FROM runs WHERE state IN ('Queued', 'Dispatched')`).Scan(&queued); err != nil {
-		w.T.Fatalf("scenario: Tick: %v", err)
-	}
-	jobs, err := w.River.JobList(w.Ctx, river.NewJobListParams().First(1))
+	w.workRouteJobs()
+	w.release()
+	w.workStepJobs()
+	w.workRouteJobs()
+}
+
+// release is the naive dispatcher: each due run goes Dispatched and gets its
+// step job, in one transaction.
+func (w *World) release() {
+	w.T.Helper()
+	err := store.InTx(w.Ctx, w.Pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(w.Ctx, `SELECT r.id, r.step, r.attempt FROM runs r
+			WHERE r.state = 'Queued' AND r.due_at <= $1 AND NOT EXISTS (SELECT 1 FROM rate_buckets b
+				WHERE b.ig_account_id = r.ig_account_id AND b.limit_kind IN (r.limit_kind, 'all') AND b.paused_until > $1)
+			ORDER BY r.created_at, r.id FOR UPDATE OF r`, w.Clock.Now())
+		if err != nil {
+			return err
+		}
+		var due []engine.StepJob
+		var ids []int64
+		var a engine.StepArgs
+		var step model.Step
+		if _, err := pgx.ForEachRow(rows, []any{&a.RunID, &step, &a.Attempt}, func() error {
+			due = append(due, engine.ArgsFor(step, a))
+			ids = append(ids, a.RunID)
+			return nil
+		}); err != nil {
+			return err
+		}
+		for _, args := range due {
+			if _, err := w.River.InsertTx(w.Ctx, tx, args, nil); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(w.Ctx, `UPDATE runs SET state = 'Dispatched' WHERE id = ANY($1)`, ids)
+		return err
+	})
 	if err != nil {
-		w.T.Fatalf("scenario: Tick: list jobs: %v", err)
+		w.T.Fatalf("scenario: release: %v", err)
 	}
-	if queued > 0 || len(jobs.Jobs) > 0 {
-		w.T.Fatalf("not wired: Task 10")
+}
+
+// stepKinds are the River kinds of the six step jobs.
+var stepKinds = []string{"public_reply", "greeting", "delivery_check", "follow_check", "follow_ask", "link"}
+
+// workStepJobs works every available step job with the generic step worker
+// (fake clock, fake Meta), deleting each afterwards, until none remain.
+func (w *World) workStepJobs() {
+	w.T.Helper()
+	acts := engine.Actions(func(s model.Step) engine.Action { return actions.New(w.Meta).ForStep(s) })
+	for {
+		res, err := w.River.JobList(w.Ctx, river.NewJobListParams().
+			Kinds(stepKinds...).States(rivertype.JobStateAvailable).First(100))
+		if err != nil {
+			w.T.Fatalf("scenario: list step jobs: %v", err)
+		}
+		if len(res.Jobs) == 0 {
+			return
+		}
+		for _, row := range res.Jobs {
+			if err := workStep(w, acts, row); err != nil {
+				w.T.Fatalf("scenario: %s job %d: %v", row.Kind, row.ID, err)
+			}
+			if _, err := w.River.JobDelete(w.Ctx, row.ID); err != nil {
+				w.T.Fatalf("scenario: delete %s job %d: %v", row.Kind, row.ID, err)
+			}
+		}
 	}
+}
+
+func workStep(w *World, acts engine.Actions, row *rivertype.JobRow) error {
+	switch model.Step(row.Kind) {
+	case model.StepPublicReply:
+		return work(w.Ctx, engine.NewStepWorker[engine.PublicReplyArgs](w.Pool, w.Clock, acts), row)
+	case model.StepGreeting:
+		return work(w.Ctx, engine.NewStepWorker[engine.GreetingArgs](w.Pool, w.Clock, acts), row)
+	case model.StepDeliveryCheck:
+		return work(w.Ctx, engine.NewStepWorker[engine.DeliveryCheckArgs](w.Pool, w.Clock, acts), row)
+	case model.StepFollowCheck:
+		return work(w.Ctx, engine.NewStepWorker[engine.FollowCheckArgs](w.Pool, w.Clock, acts), row)
+	case model.StepFollowAsk:
+		return work(w.Ctx, engine.NewStepWorker[engine.FollowAskArgs](w.Pool, w.Clock, acts), row)
+	case model.StepLink:
+		return work(w.Ctx, engine.NewStepWorker[engine.LinkArgs](w.Pool, w.Clock, acts), row)
+	}
+	return fmt.Errorf("unknown step kind %q", row.Kind)
 }
 
 // RunFor advances the clock in 1 s steps, calling Tick each step and the
 // sweeper every 60 s.
 func (w *World) RunFor(d time.Duration) {
 	w.T.Helper()
-	w.T.Fatalf("not wired: Task 10")
+	for i := 1; i <= int(d/time.Second); i++ {
+		w.Tick()
+		w.Clock.Advance(time.Second)
+		if i%60 == 0 {
+			w.sweep()
+		}
+	}
 }
 
-// StartStep runs T4a for the run's current step now; finish() makes the Meta
-// call and runs T4b. For "during the call" scenarios.
+// sweep is the sweeper hook (design §8.5); a no-op until Task 11.
+func (w *World) sweep() {}
+
+// StartStep runs T4a for the run's current step now (the run must be
+// Queued); finish() makes the Meta call and runs T4b. For "during the call"
+// scenarios.
 func (w *World) StartStep(runID int64) (finish func()) {
 	w.T.Helper()
-	w.T.Fatalf("not wired: Task 9")
-	return func() {}
+	var args engine.StepArgs
+	if err := w.Pool.QueryRow(w.Ctx, `UPDATE runs SET state = 'Dispatched' WHERE id = $1 AND state = 'Queued'
+		RETURNING id, attempt`, runID).Scan(&args.RunID, &args.Attempt); err != nil {
+		w.T.Fatalf("scenario: StartStep(%d): run not Queued: %v", runID, err)
+	}
+	c, err := engine.Begin(w.Ctx, w.Pool, w.Clock, args)
+	if err != nil || c == nil {
+		w.T.Fatalf("scenario: StartStep(%d): T4a: call=%v err=%v", runID, c, err)
+	}
+	return func() {
+		w.T.Helper()
+		o := actions.New(w.Meta).ForStep(c.Run.Step).Run(w.Ctx, c.Run, c.Config)
+		if err := engine.Finish(w.Ctx, w.Pool, w.Clock, c, o); err != nil {
+			w.T.Fatalf("scenario: StartStep(%d): T4b: %v", runID, err)
+		}
+	}
 }
 
 const runColumns = `r.id, r.workflow_id, r.comment_id, r.steps, r.ig_account_id, r.contact_id, r.origin,

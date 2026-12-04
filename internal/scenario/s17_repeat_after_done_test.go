@@ -1,6 +1,9 @@
 package scenario
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // TestS17_RepeatAfterDone: a comment after the run is Done changes nothing.
 func TestS17_RepeatAfterDone(t *testing.T) {
@@ -18,6 +21,9 @@ func TestS17_RepeatAfterDone(t *testing.T) {
 		t.Fatalf("run changed: %+v", after)
 	}
 	t.Run("no call", func(t *testing.T) {
-		t.Skip("needs Task 9")
+		w.RunFor(time.Minute)
+		if calls := w.Meta.Calls(); len(calls) != 0 {
+			t.Fatalf("calls = %+v, want none", calls)
+		}
 	})
 }

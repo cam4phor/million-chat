@@ -3,6 +3,8 @@ package scenario
 import (
 	"testing"
 	"time"
+
+	"github.com/million-chat/mc/internal/meta/metafake"
 )
 
 // repeatSetup makes a workflow with keyword LINK and ann's first comment.
@@ -37,8 +39,11 @@ func TestS15_RepeatTooSoon(t *testing.T) {
 			t.Fatalf("runs = %d, want 1", w.RunCount())
 		}
 		t.Run("one greeting total", func(t *testing.T) {
-			t.Skip("needs Task 9")
 			w.RunFor(time.Minute)
+			calls := w.Meta.Calls()
+			if len(calls) != 1 || calls[0].Kind != metafake.KindPrivateReply || calls[0].CommentID != second {
+				t.Fatalf("calls = %+v, want one private reply to %s", calls, second)
+			}
 		})
 	})
 
