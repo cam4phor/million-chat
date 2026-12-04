@@ -1,6 +1,6 @@
 # Rates and timings (design §9.4). Every key is optional in a file passed via
 # MC_LIMITS_FILE; missing keys keep the values below. Durations are Go
-# duration strings such as 156h or 90s. A retention: section joins later.
+# duration strings such as 156h or 90s.
 
 private_reply:
   start_per_hour: 200
@@ -35,3 +35,17 @@ timings:
   retry_backoff: 30s
   retry_backoff_max: 10m
   max_retries: 6
+
+# Data retention (design §4.2): how old a row must be before the hourly
+# retention job removes it.
+retention:
+  comment_payload: 72h # 3 days: payload set to NULL
+  comments: 336h # 14 days, only when no run points at the comment
+  runs: 336h # 14 days since created_at, only in an end state; run_steps go too
+  run_events: 336h # 14 days, even when the run is kept
+  dead_letters: 336h
+  contacts: 336h # since last_run_at, only with no runs and no comments left
+  message_dedup: 48h
+  oauth_states: 1h
+  login_failures: 24h
+  sessions_idle: 168h # 7 days since last_seen_at

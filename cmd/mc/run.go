@@ -33,13 +33,16 @@ import (
 	"github.com/million-chat/mc/internal/web"
 )
 
+// riverJobRetention is how long River keeps a finished job (design §4.2).
+const riverJobRetention = 24 * time.Hour
+
 // stepQueues is one River queue per step kind (R3).
 var stepQueues = []model.Step{
 	model.StepPublicReply, model.StepGreeting, model.StepDeliveryCheck,
 	model.StepFollowCheck, model.StepFollowAsk, model.StepLink,
 }
 
-// queueConfig is the queue per job kind: route, picker, the three periodic
+// queueConfig is the queue per job kind: route, picker, the five periodic
 // kinds, and one per step kind with MC_STEP_WORKERS workers.
 func queueConfig(cfg config) map[string]river.QueueConfig {
 	queues := map[string]river.QueueConfig{
@@ -48,6 +51,8 @@ func queueConfig(cfg config) map[string]river.QueueConfig {
 		"dispatcher":   {MaxWorkers: 1},
 		"sweeper":      {MaxWorkers: 1},
 		"subscription": {MaxWorkers: 1},
+		"tokens":       {MaxWorkers: 1},
+		"retention":    {MaxWorkers: 1},
 	}
 	for _, s := range stepQueues {
 		queues[string(s)] = river.QueueConfig{MaxWorkers: cfg.StepWorkers}
@@ -58,8 +63,8 @@ func queueConfig(cfg config) map[string]river.QueueConfig {
 // wire builds the River client with its workers and queues. The route
 // worker needs the client, so it is registered after it. The Workers value
 // is returned so a test can check what is registered.
-func wire(pool *pgxpool.Pool, cfg config, clk clock.Clock, m meta.Meta) (*river.Client[pgx.Tx], *river.Workers, error) {
-	deps := &periodicDeps{pool: pool, clk: clk, meta: m, stepWorkers: cfg.StepWorkers}
+func wire(pool *pgxpool.Pool, cfg config, clk clock.Clock, m meta.Meta, acc meta.Accounts, box *secret.Box, ret limits.Retention) (*river.Client[pgx.Tx], *river.Workers, error) {
+	deps := &periodicDeps{pool: pool, clk: clk, meta: m, accounts: acc, box: box, retention: ret, stepWorkers: cfg.StepWorkers}
 
 	workers := river.NewWorkers()
 	engine.AddStepWorkers(workers, pool, clk, func(s model.Step) engine.Action { return actions.New(m).ForStep(s) })
@@ -67,11 +72,17 @@ func wire(pool *pgxpool.Pool, cfg config, clk clock.Clock, m meta.Meta) (*river.
 	river.AddWorker(workers, dispatcherWorker{d: deps})
 	river.AddWorker(workers, sweeperWorker{d: deps})
 	river.AddWorker(workers, subscriptionWorker{d: deps})
+	river.AddWorker(workers, tokensWorker{d: deps})
+	river.AddWorker(workers, retentionWorker{d: deps})
 
 	riv, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Queues:       queueConfig(cfg),
 		Workers:      workers,
 		PeriodicJobs: periodicJobs(),
+		// The river_job table is cleaned by River itself (design §4.2).
+		CompletedJobRetentionPeriod: riverJobRetention,
+		CancelledJobRetentionPeriod: riverJobRetention,
+		DiscardedJobRetentionPeriod: riverJobRetention,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("river client: %w", err)
@@ -152,7 +163,7 @@ func runWith(ctx context.Context, cfg config, publicLn, adminLn net.Listener, op
 		AppID: cfg.AppID, AppSecret: cfg.AppSecret, OAuthURL: cfg.IGOAuthURL, TokenURL: cfg.IGTokenURL,
 		Now: clk.Now,
 	}, dbTokens{pool: pool, box: box, clk: clk}, graph.NopObserver{}) // Task 14 swaps in the metrics observer
-	riv, _, err := wire(pool, cfg, clk, gc)
+	riv, _, err := wire(pool, cfg, clk, gc, gc, box, lim.Retention)
 	if err != nil {
 		return err
 	}

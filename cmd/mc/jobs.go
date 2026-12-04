@@ -11,10 +11,13 @@ import (
 
 	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/dispatch"
+	"github.com/million-chat/mc/internal/limits"
 	"github.com/million-chat/mc/internal/meta"
+	"github.com/million-chat/mc/internal/retention"
+	"github.com/million-chat/mc/internal/secret"
 )
 
-// The three periodic jobs (design §6, §8.5, §8.6, §8.8). Each worker calls
+// The five periodic jobs (design §4.2, §6, §8.5, §8.6, §8.8, §9.5). Each worker calls
 // the dispatch function, which takes its own advisory lock (§5.3), so with N
 // replicas only one does the work and the others return at once.
 // MaxAttempts is 1: the next period is the retry.
@@ -40,12 +43,29 @@ func (subscriptionArgs) InsertOpts() river.InsertOpts {
 	return periodicOpts("subscription")
 }
 
+type tokensArgs struct{}
+
+func (tokensArgs) Kind() string { return "tokens" }
+func (tokensArgs) InsertOpts() river.InsertOpts {
+	return periodicOpts("tokens")
+}
+
+type retentionArgs struct{}
+
+func (retentionArgs) Kind() string { return "retention" }
+func (retentionArgs) InsertOpts() river.InsertOpts {
+	return periodicOpts("retention")
+}
+
 // The river client the dispatch functions insert jobs through is the one
 // running these workers; it is set after the client is built.
 type periodicDeps struct {
 	pool        *pgxpool.Pool
 	clk         clock.Clock
 	meta        meta.Meta
+	accounts    meta.Accounts
+	box         *secret.Box
+	retention   limits.Retention
 	stepWorkers int
 	riv         func() *river.Client[pgx.Tx]
 }
@@ -85,6 +105,35 @@ func (subscriptionWorker) Timeout(*river.Job[subscriptionArgs]) time.Duration {
 	return 30 * time.Minute
 }
 
+type tokensWorker struct {
+	river.WorkerDefaults[tokensArgs]
+	d *periodicDeps
+}
+
+func (w tokensWorker) Work(ctx context.Context, _ *river.Job[tokensArgs]) error {
+	return dispatch.RefreshTokens(ctx, w.d.pool, w.d.clk, w.d.accounts, w.d.box)
+}
+
+func (tokensWorker) Timeout(*river.Job[tokensArgs]) time.Duration { return 30 * time.Minute }
+
+// retentionWorker holds a session lock (no Meta call, so it could be
+// transaction-level too) while retention.Run works in batches, each its own
+// transaction.
+type retentionWorker struct {
+	river.WorkerDefaults[retentionArgs]
+	d *periodicDeps
+}
+
+func (w retentionWorker) Work(ctx context.Context, _ *river.Job[retentionArgs]) error {
+	_, err := dispatch.WithSessionLock(ctx, w.d.pool, dispatch.LockRetention, func(ctx context.Context) error {
+		_, err := retention.Run(ctx, w.d.pool, w.d.clk, w.d.retention)
+		return err
+	})
+	return err
+}
+
+func (retentionWorker) Timeout(*river.Job[retentionArgs]) time.Duration { return 30 * time.Minute }
+
 func periodicJobs() []*river.PeriodicJob {
 	every := func(d time.Duration, args river.JobArgs) *river.PeriodicJob {
 		return river.NewPeriodicJob(river.PeriodicInterval(d),
@@ -95,6 +144,8 @@ func periodicJobs() []*river.PeriodicJob {
 		every(time.Second, dispatcherArgs{}),
 		every(time.Minute, sweeperArgs{}),
 		every(time.Hour, subscriptionArgs{}),
+		every(6*time.Hour, tokensArgs{}),
+		every(time.Hour, retentionArgs{}),
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/million-chat/mc/internal/clock"
+	"github.com/million-chat/mc/internal/limits"
 	"github.com/million-chat/mc/internal/meta/metafake"
 	"github.com/million-chat/mc/internal/model"
 	"github.com/million-chat/mc/internal/secret"
@@ -22,11 +23,11 @@ import (
 func TestWire(t *testing.T) {
 	pool := storetest.MigratedDB(t)
 	cfg := config{StepWorkers: 7}
-	_, workers, err := wire(pool, cfg, clock.System{}, metafake.New())
+	_, workers, err := wire(pool, cfg, clock.System{}, metafake.New(), metafake.New(), nil, limits.Default().Retention)
 	if err != nil {
 		t.Fatal(err)
 	}
-	kinds := []string{"route", "picker", "dispatcher", "sweeper", "subscription"}
+	kinds := []string{"route", "picker", "dispatcher", "sweeper", "subscription", "tokens", "retention"}
 	for _, s := range stepQueues {
 		kinds = append(kinds, string(s))
 	}
@@ -74,6 +75,14 @@ type p_subscription struct{}
 
 func (p_subscription) Kind() string { return "subscription" }
 
+type p_tokens struct{}
+
+func (p_tokens) Kind() string { return "tokens" }
+
+type p_retention struct{}
+
+func (p_retention) Kind() string { return "retention" }
+
 type p_public_reply struct{}
 
 func (p_public_reply) Kind() string { return "public_reply" }
@@ -109,6 +118,8 @@ func probes(w *river.Workers) map[string]error {
 		"dispatcher":     river.AddWorkerSafely[p_dispatcher](w, probe[p_dispatcher]{}),
 		"sweeper":        river.AddWorkerSafely[p_sweeper](w, probe[p_sweeper]{}),
 		"subscription":   river.AddWorkerSafely[p_subscription](w, probe[p_subscription]{}),
+		"tokens":         river.AddWorkerSafely[p_tokens](w, probe[p_tokens]{}),
+		"retention":      river.AddWorkerSafely[p_retention](w, probe[p_retention]{}),
 		"public_reply":   river.AddWorkerSafely[p_public_reply](w, probe[p_public_reply]{}),
 		"greeting":       river.AddWorkerSafely[p_greeting](w, probe[p_greeting]{}),
 		"delivery_check": river.AddWorkerSafely[p_delivery_check](w, probe[p_delivery_check]{}),
@@ -121,11 +132,11 @@ func probes(w *river.Workers) map[string]error {
 // A periodic job is not inserted again while one of its kind waits or runs.
 func TestPeriodicJobsAreUnique(t *testing.T) {
 	pool := storetest.MigratedDB(t)
-	riv, _, err := wire(pool, config{StepWorkers: 1}, clock.System{}, metafake.New())
+	riv, _, err := wire(pool, config{StepWorkers: 1}, clock.System{}, metafake.New(), metafake.New(), nil, limits.Default().Retention)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range []river.JobArgs{dispatcherArgs{}, sweeperArgs{}, subscriptionArgs{}} {
+	for _, args := range []river.JobArgs{dispatcherArgs{}, sweeperArgs{}, subscriptionArgs{}, tokensArgs{}, retentionArgs{}} {
 		first, err := riv.Insert(t.Context(), args, nil)
 		if err != nil {
 			t.Fatalf("%s: first insert: %v", args.Kind(), err)

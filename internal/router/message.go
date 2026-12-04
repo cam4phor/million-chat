@@ -61,7 +61,17 @@ func (w *RouteWorker) routeMessage(ctx context.Context, tx pgx.Tx, a ingest.Rout
 		return fmt.Errorf("route: message %s: routed_at: %w", m.mid(), err)
 	}
 	if tag.RowsAffected() == 0 {
-		slog.Info("route: message already routed", "mid", m.mid())
+		// Either routed before, or retention removed the row (48 h) before a
+		// retried job got here. Both change nothing; the log tells them apart.
+		var seen bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM message_dedup WHERE mid = $1)`, m.mid()).Scan(&seen); err != nil {
+			return fmt.Errorf("route: message %s: dedup row: %w", m.mid(), err)
+		}
+		if seen {
+			slog.Info("route: message already routed", "mid", m.mid())
+		} else {
+			slog.Info("route: dedup row expired", "mid", m.mid())
+		}
 		return nil
 	}
 	var acctID int64

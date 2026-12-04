@@ -18,6 +18,9 @@ import (
 // LockDispatcher is the advisory lock kind of the dispatcher tick (R28c).
 const LockDispatcher = "dispatcher"
 
+// LockRetention is the advisory lock kind of the hourly retention job.
+const LockRetention = "retention"
+
 // WithAdvisoryLock runs fn once no other replica holds the lock for kind
 // (design §5.3). It takes pg_try_advisory_xact_lock in a transaction that is
 // open for the whole of fn, so the lock is released when fn returns. If

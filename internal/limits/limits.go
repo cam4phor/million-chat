@@ -44,14 +44,30 @@ type Limits struct {
 	RetryBackoff          time.Duration
 	RetryBackoffMax       time.Duration
 	MaxRetries            int
+
+	Retention Retention
+}
+
+// Retention holds the ages of design §4.2. Each is how old a row must be
+// before the hourly retention job removes it.
+type Retention struct {
+	CommentPayload time.Duration // comments.payload is set to NULL
+	Comments       time.Duration // comments no run points at
+	Runs           time.Duration // runs in an end state; run_steps go with them
+	RunEvents      time.Duration // run_events, even of a run that is kept
+	DeadLetters    time.Duration
+	Contacts       time.Duration // since last_run_at, with no runs left
+	MessageDedup   time.Duration
+	OAuthStates    time.Duration
+	LoginFailures  time.Duration
+	SessionsIdle   time.Duration // since last_seen_at
 }
 
 // MaxPrivateReplyCeiling is Meta's hard private-reply limit per hour.
 const MaxPrivateReplyCeiling = 750
 
 // file is the YAML shape, grouped by bucket. Durations stay strings until
-// validation so errors can name the key. A later retention section is one
-// more field here.
+// validation so errors can name the key.
 type file struct {
 	PrivateReply struct {
 		Start   int `yaml:"start_per_hour"`
@@ -87,6 +103,18 @@ type file struct {
 		RetryBackoffMax  string `yaml:"retry_backoff_max"`
 		MaxRetries       int    `yaml:"max_retries"`
 	} `yaml:"timings"`
+	Retention struct {
+		CommentPayload string `yaml:"comment_payload"`
+		Comments       string `yaml:"comments"`
+		Runs           string `yaml:"runs"`
+		RunEvents      string `yaml:"run_events"`
+		DeadLetters    string `yaml:"dead_letters"`
+		Contacts       string `yaml:"contacts"`
+		MessageDedup   string `yaml:"message_dedup"`
+		OAuthStates    string `yaml:"oauth_states"`
+		LoginFailures  string `yaml:"login_failures"`
+		SessionsIdle   string `yaml:"sessions_idle"`
+	} `yaml:"retention"`
 }
 
 // decode overlays src onto f, rejecting unknown keys. An empty document is
@@ -120,7 +148,7 @@ func (f *file) convert() (Limits, error) {
 		}
 		return d
 	}
-	pr, t := &f.PrivateReply, &f.Timings
+	pr, t, rt := &f.PrivateReply, &f.Timings, &f.Retention
 	l := Limits{
 		PrivateReplyStartPerHour: rate("private_reply.start_per_hour", pr.Start),
 		PrivateReplyRampPerHour:  rate("private_reply.ramp_per_hour", pr.Ramp),
@@ -145,6 +173,19 @@ func (f *file) convert() (Limits, error) {
 		RetryBackoff:          dur("timings.retry_backoff", t.RetryBackoff),
 		RetryBackoffMax:       dur("timings.retry_backoff_max", t.RetryBackoffMax),
 		MaxRetries:            rate("timings.max_retries", t.MaxRetries),
+
+		Retention: Retention{
+			CommentPayload: dur("retention.comment_payload", rt.CommentPayload),
+			Comments:       dur("retention.comments", rt.Comments),
+			Runs:           dur("retention.runs", rt.Runs),
+			RunEvents:      dur("retention.run_events", rt.RunEvents),
+			DeadLetters:    dur("retention.dead_letters", rt.DeadLetters),
+			Contacts:       dur("retention.contacts", rt.Contacts),
+			MessageDedup:   dur("retention.message_dedup", rt.MessageDedup),
+			OAuthStates:    dur("retention.oauth_states", rt.OAuthStates),
+			LoginFailures:  dur("retention.login_failures", rt.LoginFailures),
+			SessionsIdle:   dur("retention.sessions_idle", rt.SessionsIdle),
+		},
 	}
 	if pr.Ceiling > MaxPrivateReplyCeiling {
 		errs = append(errs, fmt.Errorf("private_reply.ceiling_per_hour must be at most %d", MaxPrivateReplyCeiling))

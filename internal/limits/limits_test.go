@@ -28,6 +28,12 @@ func TestDefault_MatchesSlice1Values(t *testing.T) {
 		DeliveryCheckWait: 30 * time.Second, ThrottleBackoff: 90 * time.Second, ThrottleBackoffMax: 600 * time.Second,
 		Code368Pause: 24 * time.Hour, RepeatCommentResend: time.Hour,
 		RetryBackoff: 30 * time.Second, RetryBackoffMax: 10 * time.Minute, MaxRetries: 6,
+		Retention: Retention{
+			CommentPayload: 72 * time.Hour, Comments: 14 * 24 * time.Hour, Runs: 14 * 24 * time.Hour,
+			RunEvents: 14 * 24 * time.Hour, DeadLetters: 14 * 24 * time.Hour, Contacts: 14 * 24 * time.Hour,
+			MessageDedup: 48 * time.Hour, OAuthStates: time.Hour, LoginFailures: 24 * time.Hour,
+			SessionsIdle: 7 * 24 * time.Hour,
+		},
 	}
 	if got := Default(); got != want {
 		t.Fatalf("Default() = %+v\nwant %+v", got, want)
@@ -44,7 +50,7 @@ func TestDefault_MatchesEngineInitialValues(t *testing.T) {
 		engine.RampHoldAfterThrottle, engine.WindowMargin, engine.GreetingDeadline, engine.ButtonLifetime,
 		engine.PublicReplySlot, engine.FollowCheckSlot, engine.DeliveryCheckWait, engine.ThrottleBackoff,
 		engine.ThrottleBackoffMax, engine.Code368Pause, engine.RepeatCommentResend, engine.RetryBackoff,
-		engine.RetryBackoffMax, engine.MaxRetries,
+		engine.RetryBackoffMax, engine.MaxRetries, d.Retention,
 	}
 	if got != d {
 		t.Fatalf("engine vars %+v\nembedded   %+v", got, d)
@@ -111,5 +117,19 @@ func TestApply_SetsEngineVars(t *testing.T) {
 	Apply(l)
 	if engine.PrivateReplyCeilingHour != 500 || engine.GreetingDeadline != time.Hour || engine.MaxRetries != 3 {
 		t.Fatal("Apply did not set the engine vars")
+	}
+}
+
+func TestLoad_RetentionOverlayAndValidation(t *testing.T) {
+	got, err := Load(writeFile(t, "retention: {message_dedup: 1h}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Retention.MessageDedup != time.Hour || got.Retention.Runs != 14*24*time.Hour {
+		t.Fatalf("Retention = %+v", got.Retention)
+	}
+	_, err = Load(writeFile(t, "retention: {sessions_idle: 0s}\n"))
+	if err == nil || !strings.Contains(err.Error(), "retention.sessions_idle must be greater than 0") {
+		t.Fatalf("err = %v", err)
 	}
 }
