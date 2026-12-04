@@ -14,11 +14,22 @@ import (
 // Apply applies a step's Outcome to r (design §8.4 Outcomes, plus
 // ResendGreeting from the delivery check). The caller holds the run row lock;
 // r is in Calling. Every outcome first writes the step's run_steps row at the
-// current attempt (R25d), then changes the run. Uncertain and Fail end the run,
-// except on the best-effort public reply, which moves on (R44).
+// current attempt (R25d), then changes the run. Throttle, PauseAccount, Retry
+// and Check also write a run_events row, which keeps every code even when one
+// attempt is throttled twice. A Retry on attempt MaxRetries+1 becomes Fail with
+// the call's code. Uncertain and Fail end the run, except on the best-effort
+// public reply, which moves on (R44).
 func Apply(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, o model.Outcome) error {
 	now := clk.Now()
 	rec := func(state string) error { return record(ctx, tx, r, r.Step, state, o, now) }
+	if o.Kind == "Retry" && r.Attempt >= MaxRetries+1 {
+		o.Kind = "Fail"
+	}
+	if kind, ok := eventKinds[o.Kind]; ok {
+		if err := event(ctx, tx, r, kind, o, now); err != nil {
+			return err
+		}
+	}
 
 	switch o.Kind {
 	case "Next":
@@ -219,6 +230,20 @@ func retryBackoff(attempt int) time.Duration {
 		d *= 2
 	}
 	return min(d, RetryBackoffMax)
+}
+
+// eventKinds maps the outcomes that leave a run_events row to their kind.
+var eventKinds = map[string]string{
+	"Throttle": "throttle", "PauseAccount": "pause_account", "Retry": "retry", "Check": "check",
+}
+
+// event writes a run_events row for r's current step and attempt.
+func event(ctx context.Context, tx pgx.Tx, r *model.Run, kind string, o model.Outcome, now time.Time) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO run_events (run_id, step, attempt, kind, code, subcode, at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, r.ID, r.Step, r.Attempt, kind, o.Code, o.Subcode, now); err != nil {
+		return fmt.Errorf("outcome: %s event for run %d: %w", kind, r.ID, err)
+	}
+	return nil
 }
 
 // record writes step's run_steps row at r's attempt. A row already there (a

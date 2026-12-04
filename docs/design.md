@@ -427,6 +427,10 @@ Every rule in §8 was checked against these timelines on 4 Dec 2026, and each on
 | S32 | Person DMs "LINK" while the greeting call is in Calling | No change; the greeting arrives with its button | `advance` row 5 |
 | S33 | Greeting sent as a DM returns code 1, but it did arrive | Delivery check finds it → greeting recorded sent, next step; no second greeting | §8.4 Check |
 | S34 | Greeting sent 2 h ago, not tapped (it sits in message requests); person comments again | Greeting sent once more as a private reply to the new comment; a third comment → "repeat"; a tap on either button moves the run on | T2, `advance` row 1 |
+| S35 | Private-reply greeting returns code 1 seven times in a row | Retried after attempts 1–6, each logged in `run_events`; the 7th failure → Fail(1), run Failed | §8.4 Retry, §8.7 |
+| S36 | The route job of one DM (same `mid`) runs again after it committed | No change: the run advanced once; `message_dedup.routed_at` is set | T2 |
+| S37 | Greeting-only workflow; run Expired before the link; person DMs the keyword, later comments | DM → no change, run stays Expired; the comment restarts it, outcome `matched` | `advance` row 5, T2 |
+| S38 | Two throttles on one greeting attempt | Two `run_events` rows of kind `throttle` with code 4; one `run_steps` row for the attempt | §8.4 Throttle, §8.6 |
 
 ## 9. Interfaces and operations
 
@@ -601,3 +605,5 @@ Answered before the build where possible, and at the latest in the first deploy:
 | 4 Dec 2026 | `runs.expired_by` (`deadline` or `unpublish`): `advance` row 4 and T2 must know whether a run expired by unpublish, which restarts differently |
 | 4 Dec 2026 | `runs.dispatched_at`: the sweeper's "Dispatched for more than 2 minutes" needs a dispatch time (§8.5) |
 | 4 Dec 2026 | `rate_buckets` hour columns and `ramp_hold_until`: the ramp needs the current hour's release count, backlog and throttle flags, and the hold after a throttle (§8.6) |
+| 4 Dec 2026 | `run_events` (run_id, step, attempt, kind `throttle`/`pause_account`/`retry`/`check`, code, subcode, at): `run_steps` keeps one row per (step, attempt), so a second throttle on one attempt overwrote the first one's code (S38). Retry is capped at 6 retries; the 7th failure is Fail with its code (S35) |
+| 4 Dec 2026 | `message_dedup.routed_at`: set by the message's route job in T2; a replayed route job finds it set and changes nothing (S36) |

@@ -34,6 +34,10 @@ const (
 	RetryBackoffMax            = 10 * time.Minute
 	AccountPauseUntilReconnect = 100 * 365 * 24 * time.Hour
 
+	// A Retry is allowed on attempts 1..MaxRetries; on attempt MaxRetries+1
+	// it becomes Fail with the call's code (S35).
+	MaxRetries = 6
+
 	// R45: T4b runs on the job context without its cancel, bounded by this.
 	FinishTimeout = 10 * time.Second
 )

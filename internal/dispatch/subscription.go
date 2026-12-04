@@ -31,15 +31,16 @@ const (
 )
 
 // CheckSubscriptions is the hourly check of design §8.8, one replica at a
-// time. For each account it resubscribes if the app dropped, backfills the
-// comments of the gap through ingest.StoreComment, and records
-// last_subscribed_ok. Each account has its own transaction and its errors are
+// time: a session lock (WithSessionLock) is held for the whole check, with no
+// transaction open (R39). For each account it resubscribes if the app
+// dropped, backfills the comments of the gap through ingest.StoreComment, and
+// records last_subscribed_ok. Each account has its own transaction and its errors are
 // joined, not fatal to the others. The app-level webhook subscription is not
 // read (open in design §12.2, not in meta.Meta).
 func CheckSubscriptions(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, m meta.Meta, riv *river.Client[pgx.Tx]) error {
 	var errs []error
-	_, err := WithAdvisoryLock(ctx, pool, LockSubscription, func(tx pgx.Tx) error {
-		ids, err := accountIDs(ctx, tx)
+	_, err := WithSessionLock(ctx, pool, LockSubscription, func(ctx context.Context) error {
+		ids, err := accountIDs(ctx, pool)
 		if err != nil {
 			return err
 		}
@@ -54,16 +55,16 @@ func CheckSubscriptions(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock
 	return errors.Join(append(errs, err)...)
 }
 
-func accountIDs(ctx context.Context, tx pgx.Tx) ([]int64, error) {
-	rows, err := tx.Query(ctx, `SELECT id FROM ig_accounts WHERE status = 'active' ORDER BY id`)
+func accountIDs(ctx context.Context, pool *pgxpool.Pool) ([]int64, error) {
+	rows, err := pool.Query(ctx, `SELECT id FROM ig_accounts WHERE status = 'active' ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
-// checkAccount makes every Meta call with no transaction open (the advisory
-// lock's own transaction only excludes other replicas), collects the gap's
+// checkAccount makes every Meta call with no transaction open (the session
+// lock holds no transaction), collects the gap's
 // comments in memory, then stores them and sets last_subscribed_ok in one
 // short transaction. A failed call writes nothing; the next check retries.
 func checkAccount(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, m meta.Meta, riv *river.Client[pgx.Tx], acct int64) error {

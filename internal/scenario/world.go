@@ -503,3 +503,42 @@ func (w *World) RunCount() int {
 	}
 	return n
 }
+
+// RunEvent is one run_events row: a throttle, account pause, retry or check
+// on a step attempt.
+type RunEvent struct {
+	Step          model.Step
+	Attempt       int
+	Kind          string
+	Code, Subcode int
+	At            time.Time
+}
+
+// Events returns the run's run_events rows in insert order.
+func (w *World) Events(runID int64) []RunEvent {
+	w.T.Helper()
+	rows, err := w.Pool.Query(w.Ctx, `SELECT step, attempt, kind, code, subcode, at
+		FROM run_events WHERE run_id = $1 ORDER BY id`, runID)
+	if err != nil {
+		w.T.Fatalf("scenario: Events(%d): %v", runID, err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (RunEvent, error) {
+		var e RunEvent
+		err := row.Scan(&e.Step, &e.Attempt, &e.Kind, &e.Code, &e.Subcode, &e.At)
+		return e, err
+	})
+	if err != nil {
+		w.T.Fatalf("scenario: Events(%d): %v", runID, err)
+	}
+	return out
+}
+
+// RoutedAt returns message_dedup.routed_at for mid (nil while unrouted).
+func (w *World) RoutedAt(mid string) *time.Time {
+	w.T.Helper()
+	var at *time.Time
+	if err := w.Pool.QueryRow(w.Ctx, `SELECT routed_at FROM message_dedup WHERE mid = $1`, mid).Scan(&at); err != nil {
+		w.T.Fatalf("scenario: RoutedAt(%q): %v", mid, err)
+	}
+	return at
+}

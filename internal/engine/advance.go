@@ -61,13 +61,15 @@ func Advance(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, ev E
 		case r.State == model.StateWaiting:
 			return true, enqueueNext(ctx, tx, clk, r, r.Step)
 
-		// Row 4: a new attempt at the first step after the greeting.
+		// Row 4: a new attempt at the first step after the greeting. A
+		// greeting-only workflow has no such step: row 5, and a later comment
+		// still restarts the run (T2).
 		case r.State == model.StateFailed || (r.State == model.StateExpired && notUnpublished):
 			sent, err := LinkSent(ctx, tx, r.ID)
 			if err != nil {
 				return false, err
 			}
-			if !sent {
+			if _, hasStep := AfterGreeting(r.Steps); !sent && hasStep {
 				if err := newAttempt(ctx, tx, r, &now); err != nil {
 					return false, err
 				}

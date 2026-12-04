@@ -79,7 +79,7 @@ func TestScanSource(t *testing.T) {
 	}
 }
 
-// TestScenarioCoverage fails unless every design §8.9 scenario 01-34 has a
+// TestScenarioCoverage fails unless every design §8.9 scenario 01-38 has a
 // TestSNN_ test and no TestSNN_ file contains t.Skip.
 func TestScenarioCoverage(t *testing.T) {
 	files, err := filepath.Glob("*_test.go")
@@ -102,7 +102,7 @@ func TestScenarioCoverage(t *testing.T) {
 		}
 	}
 	var missing []string
-	for n := 1; n <= 34; n++ {
+	for n := 1; n <= 38; n++ {
 		if k := fmt.Sprintf("%02d", n); !have[k] {
 			missing = append(missing, "S"+k)
 		}
@@ -113,5 +113,5 @@ func TestScenarioCoverage(t *testing.T) {
 	if len(skipped) > 0 {
 		t.Errorf("scenario tests that skip: %s", strings.Join(skipped, "; "))
 	}
-	t.Logf("scenario coverage: %d of 34", 34-len(missing))
+	t.Logf("scenario coverage: %d of 38", 38-len(missing))
 }
