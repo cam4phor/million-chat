@@ -83,7 +83,7 @@ func (w *RouteWorker) routeComment(ctx context.Context, tx pgx.Tx, a ingest.Rout
 	var contactID int64
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO contacts (ig_account_id, ig_user_id, username) VALUES ($1, $2, $3)
-		ON CONFLICT (ig_account_id, ig_user_id) DO UPDATE SET username = EXCLUDED.username
+		ON CONFLICT (ig_account_id, ig_user_id) DO UPDATE SET username = COALESCE(NULLIF(EXCLUDED.username, ''), contacts.username)
 		RETURNING id`, acctID, v.From.ID, v.From.Username).Scan(&contactID); err != nil {
 		return fmt.Errorf("route: contact: %w", err)
 	}

@@ -55,6 +55,7 @@ type Fake struct {
 	nextID     int
 	unsub      map[int64]bool           // accounts SetSubscribed(false) was called for
 	listed     map[int64][]meta.Comment // comments ListComments returns, per account
+	listHook   func(mediaID string)     // called by ListComments before it takes mu
 }
 
 var _ meta.Meta = (*Fake)(nil)
@@ -217,7 +218,21 @@ func (f *Fake) AddComment(acct int64, c meta.Comment) {
 	f.commenters[c.ID] = c.FromID
 }
 
+// OnListComments sets fn to run at the start of every ListComments call, with
+// the fake's lock not held, so a test can block the call on a channel.
+func (f *Fake) OnListComments(fn func(mediaID string)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listHook = fn
+}
+
 func (f *Fake) ListComments(_ context.Context, acct int64, mediaID string, since time.Time) ([]meta.Comment, error) {
+	f.mu.Lock()
+	hook := f.listHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook(mediaID)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.record(Call{Kind: KindListComments, Acct: acct, MediaID: mediaID, Since: since}); err != nil {

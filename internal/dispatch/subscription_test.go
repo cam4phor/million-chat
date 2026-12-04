@@ -175,3 +175,65 @@ func TestCheck_AccountErrorsAreIsolated(t *testing.T) {
 		t.Fatalf("b last_subscribed_ok = %v, want now", got)
 	}
 }
+
+// A backfilled comment (no username in Meta's listing) must not blank the
+// username a contact already has.
+func TestBackfill_KeepsContactUsername(t *testing.T) {
+	w := scenario.New(t)
+	acct := w.Account("acct")
+	_, media := w.Reel(acct, scenario.ReelOpts{})
+	w.Comment(acct, media, "ann", "link") // webhook comment carries username "ann"
+	if _, err := w.Pool.Exec(w.Ctx, `UPDATE contacts SET username = 'ann_real' WHERE ig_user_id = 'ann'`); err != nil {
+		t.Fatal(err)
+	}
+	w.Clock.Advance(2 * time.Hour)
+	w.Meta.AddComment(acct, cmt("gap_1", media, "ann", w.Clock.Now().Add(-time.Hour)))
+	if err := w.CheckSubscriptions(); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, w, `SELECT count(*) FROM comments WHERE comment_id = 'gap_1'`); n != 1 {
+		t.Fatalf("gap_1 stored %d times, want 1", n)
+	}
+	var got string
+	if err := w.Pool.QueryRow(w.Ctx, `SELECT username FROM contacts WHERE ig_user_id = 'ann'`).Scan(&got); err != nil || got != "ann_real" {
+		t.Fatalf("username = %q (err %v), want ann_real", got, err)
+	}
+}
+
+// While ListComments is in flight no transaction holds a comment row: a
+// webhook storing a comment the check already listed does not block.
+func TestCheck_NoTransactionAcrossMetaCalls(t *testing.T) {
+	w := scenario.New(t)
+	acct := w.Account("acct")
+	_, mediaA := w.Reel(acct, scenario.ReelOpts{})
+	_, mediaB := w.Reel(acct, scenario.ReelOpts{})
+	w.Clock.Advance(2 * time.Hour)
+	// "comment_1" is the id the World gives its first webhook comment.
+	w.Meta.AddComment(acct, cmt("comment_1", mediaA, "ann", w.Clock.Now().Add(-time.Hour)))
+	entered, release := make(chan struct{}), make(chan struct{})
+	w.Meta.OnListComments(func(media string) {
+		if media == mediaB {
+			close(entered)
+			<-release
+		}
+	})
+	checked := make(chan error, 1)
+	go func() { checked <- w.CheckSubscriptions() }()
+	<-entered // media A is listed; media B's call is in flight
+
+	posted := make(chan struct{})
+	go func() { w.Comment(acct, mediaA, "ann", "link"); close(posted) }()
+	select {
+	case <-posted:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("webhook for an already-listed comment blocked while ListComments was in flight")
+	}
+	close(release)
+	if err := <-checked; err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, w, `SELECT count(*) FROM comments`); n != 1 {
+		t.Fatalf("comments = %d, want 1", n)
+	}
+}
