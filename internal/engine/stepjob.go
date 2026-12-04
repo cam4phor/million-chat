@@ -151,7 +151,7 @@ func Begin(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, args StepAr
 			return nil
 		}
 
-		contact, ok, err := loadTargets(ctx, tx, r)
+		contact, ok, err := LoadTargets(ctx, tx, r)
 		if err != nil {
 			return err
 		}
@@ -208,7 +208,8 @@ func Begin(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, args StepAr
 // sweeper has already moved the run, and nothing changes.
 func Finish(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, c *Call, o model.Outcome) error {
 	return store.InTx(ctx, pool, func(tx pgx.Tx) error {
-		r, err := LockRun(ctx, tx, `id = $1 AND state = 'Calling' AND attempt = $2`, c.Run.ID, c.Run.Attempt)
+		r, err := LockRun(ctx, tx, `id = $1 AND state = 'Calling' AND attempt = $2 AND step = $3`,
+			c.Run.ID, c.Run.Attempt, c.Run.Step)
 		if errors.Is(err, pgx.ErrNoRows) {
 			slog.Info("step: late result ignored", "run", c.Run.ID, "attempt", c.Run.Attempt, "outcome", o.Kind)
 			return nil
@@ -221,9 +222,9 @@ func Finish(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, c *Call, o
 	})
 }
 
-// loadTargets fills r's ContactIGUserID and CommentedAt (R23) and returns the
+// LoadTargets fills r's ContactIGUserID and CommentedAt (R23) and returns the
 // contact; false if the contact no longer exists.
-func loadTargets(ctx context.Context, tx pgx.Tx, r *model.Run) (model.Contact, bool, error) {
+func LoadTargets(ctx context.Context, tx pgx.Tx, r *model.Run) (model.Contact, bool, error) {
 	c := model.Contact{ID: r.ContactID, IGAccountID: r.IGAccountID}
 	err := tx.QueryRow(ctx, `SELECT ig_user_id, window_until FROM contacts WHERE id = $1`, r.ContactID).
 		Scan(&c.IGUserID, &c.WindowUntil)

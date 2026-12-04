@@ -49,7 +49,7 @@ type Fake struct {
 	calls      []Call
 	scripts    map[key][]error
 	follows    map[string]bool
-	delivered  map[string][]string
+	delivered  map[string][]delivery
 	commenters map[string]string // comment_id → ig_user_id
 	nextID     int
 }
@@ -60,7 +60,7 @@ func New() *Fake {
 	return &Fake{
 		scripts:    map[key][]error{},
 		follows:    map[string]bool{},
-		delivered:  map[string][]string{},
+		delivered:  map[string][]delivery{},
 		commenters: map[string]string{},
 	}
 }
@@ -90,11 +90,23 @@ func (f *Fake) SetFollows(igUserID string, v bool) {
 	f.follows[igUserID] = v
 }
 
-// MarkDelivered makes RecentOutgoing for igUserID return text.
+// delivery is a message the account sent; a zero at means "whenever".
+type delivery struct {
+	text string
+	at   time.Time
+}
+
+// MarkDelivered makes RecentOutgoing for igUserID return text for any since.
 func (f *Fake) MarkDelivered(igUserID, text string) {
+	f.MarkDeliveredAt(igUserID, text, time.Time{})
+}
+
+// MarkDeliveredAt makes RecentOutgoing return text only for a since that is
+// not after at, as the real call returns messages sent since then.
+func (f *Fake) MarkDeliveredAt(igUserID, text string, at time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.delivered[igUserID] = append(f.delivered[igUserID], text)
+	f.delivered[igUserID] = append(f.delivered[igUserID], delivery{text, at})
 }
 
 // Calls returns a copy of every call so far, in order.
@@ -173,7 +185,13 @@ func (f *Fake) RecentOutgoing(_ context.Context, acct int64, igUserID string, si
 	if err := f.record(Call{Kind: KindRecentOutgoing, Acct: acct, IGUserID: igUserID, Since: since}); err != nil {
 		return nil, err
 	}
-	return slices.Clone(f.delivered[igUserID]), nil
+	var texts []string
+	for _, d := range f.delivered[igUserID] {
+		if d.at.IsZero() || !d.at.Before(since) {
+			texts = append(texts, d.text)
+		}
+	}
+	return texts, nil
 }
 
 func (f *Fake) ListComments(_ context.Context, acct int64, _ string, _ time.Time) ([]meta.Comment, error) {

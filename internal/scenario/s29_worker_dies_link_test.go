@@ -57,6 +57,15 @@ func TestSweep_DispatchedStuck(t *testing.T) {
 		!got.CreatedAt.Equal(before.CreatedAt) {
 		t.Fatalf("run = %+v, want Queued, attempt %d, created_at %v", got, before.Attempt+1, before.CreatedAt)
 	}
+
+	// The job the dispatcher inserted for attempt 1 now runs: T4a ignores it.
+	w.workStepJobs()
+	if after := w.RunOf(wf, "ann"); after.State != model.StateQueued || after.Attempt != got.Attempt {
+		t.Fatalf("after the stale job: %+v, want unchanged", after)
+	}
+	if calls := w.Meta.Calls(); len(calls) != 0 {
+		t.Fatalf("calls = %+v, want none", calls)
+	}
 }
 
 // dispatchTick runs one dispatcher tick without working the jobs it inserts.

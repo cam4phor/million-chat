@@ -62,3 +62,15 @@ func TestFake_ScriptFollowsDelivered(t *testing.T) {
 		t.Fatal("Calls() does not return a copy")
 	}
 }
+
+func TestRecentOutgoingHonoursSince(t *testing.T) {
+	f := metafake.New()
+	at := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	f.MarkDeliveredAt("u1", "hello", at)
+	if got, _ := f.RecentOutgoing(context.Background(), 1, "u1", at.Add(-time.Second)); len(got) != 1 {
+		t.Fatalf("since before delivery: %v, want hello", got)
+	}
+	if got, _ := f.RecentOutgoing(context.Background(), 1, "u1", at.Add(time.Second)); len(got) != 0 {
+		t.Fatalf("since after delivery: %v, want none", got)
+	}
+}

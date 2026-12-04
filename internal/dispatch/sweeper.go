@@ -40,9 +40,9 @@ func Sweep(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock) error {
 		now := clk.Now()
 		stuck := now.Add(-engine.StuckAfter)
 		return errors.Join(
-			sweepEach(ctx, pool, `state = 'Dispatched' AND COALESCE(dispatched_at, created_at) <= $1`, stuck,
+			sweepEach(ctx, pool, `r WHERE state = 'Dispatched' AND COALESCE(dispatched_at, created_at) < $1`, stuck,
 				func(tx pgx.Tx, r *model.Run) error { return requeueDispatched(ctx, tx, r, stuck) }),
-			sweepEach(ctx, pool, `state = 'Calling' AND call_started_at <= $1`, stuck,
+			sweepEach(ctx, pool, `r WHERE state = 'Calling' AND call_started_at < $1`, stuck,
 				func(tx pgx.Tx, r *model.Run) error { return endCalling(ctx, tx, clk, r, stuck) }),
 			sweepDeadlines(ctx, pool, clk),
 		)
@@ -79,7 +79,7 @@ func sweepEach(ctx context.Context, pool *pgxpool.Pool, where string, arg time.T
 }
 
 func runIDs(ctx context.Context, pool *pgxpool.Pool, where string, args ...any) ([]int64, error) {
-	rows, err := pool.Query(ctx, `SELECT id FROM runs WHERE `+where+` ORDER BY created_at, id`, args...)
+	rows, err := pool.Query(ctx, `SELECT r.id FROM runs `+where+` ORDER BY r.created_at, r.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sweep: list runs: %w", err)
 	}
@@ -97,7 +97,7 @@ func requeueDispatched(ctx context.Context, tx pgx.Tx, r *model.Run, stuck time.
 		return nil
 	}
 	tag, err := tx.Exec(ctx, `UPDATE runs SET state = 'Queued', attempt = attempt + 1, dispatched_at = NULL
-		WHERE id = $1 AND COALESCE(dispatched_at, created_at) <= $2`, r.ID, stuck)
+		WHERE id = $1 AND COALESCE(dispatched_at, created_at) < $2`, r.ID, stuck)
 	if err != nil {
 		return fmt.Errorf("sweep: requeue run %d: %w", r.ID, err)
 	}
@@ -110,19 +110,41 @@ func requeueDispatched(ctx context.Context, tx pgx.Tx, r *model.Run, stuck time.
 // endCalling is bullet 3 of §8.5: the call's result is lost, so it counts as
 // a timeout and engine.Apply writes the ledger row and the outcome.
 func endCalling(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, stuck time.Time) error {
-	if r.State != model.StateCalling || r.CallStartedAt == nil || r.CallStartedAt.After(stuck) {
+	if r.State != model.StateCalling || r.CallStartedAt == nil || !r.CallStartedAt.Before(stuck) {
 		return nil
 	}
 	o := meta.Classify(r.Step, r.LimitKind == model.LimitSendAPI, r.GreetingResent, &meta.GraphError{})
 	slog.Warn("sweep: call never finished", "run", r.ID, "step", r.Step, "outcome", o.Kind)
-	return engine.Apply(ctx, tx, clk, r, o)
+	step, attempt, startedAt := r.Step, r.Attempt, *r.CallStartedAt
+	if err := engine.Apply(ctx, tx, clk, r, o); err != nil {
+		return err
+	}
+	// R33: the ledger row says when the call can have been sent, not when the
+	// sweeper noticed, so the delivery check (since = done_at − 30 s) looks
+	// from the call's start.
+	if _, err := tx.Exec(ctx, `UPDATE run_steps SET done_at = $4 WHERE run_id = $1 AND step = $2 AND attempt = $3`,
+		r.ID, step, attempt, startedAt.Add(engine.MetaCallDeadline)); err != nil {
+		return fmt.Errorf("sweep: ledger time of run %d: %w", r.ID, err)
+	}
+	return nil
 }
 
 // sweepDeadlines is bullet 1 of §8.5: runs Queued, Held or Waiting whose
-// step deadline has passed.
+// step deadline has passed. SQL picks the candidates from the step table's
+// Deadline column (engine.Deadline is the rule; this must select a superset);
+// each is then locked and checked again with engine.Deadline.
 func sweepDeadlines(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock) error {
 	now := clk.Now()
-	ids, err := runIDs(ctx, pool, `state IN ('Queued', 'Held', 'Waiting')`)
+	ids, err := runIDs(ctx, pool, `r JOIN contacts c ON c.id = r.contact_id
+		LEFT JOIN comments cm ON cm.comment_id = r.comment_id
+		WHERE r.state IN ('Queued', 'Held', 'Waiting') AND CASE
+			WHEN r.state = 'Waiting' THEN COALESCE(r.button_sent_at + make_interval(secs => $2), '-infinity') <= $1
+			WHEN r.step = 'public_reply' THEN r.due_at + make_interval(secs => $3) <= $1
+			WHEN r.step = 'follow_check' THEN r.due_at + make_interval(secs => $4) <= $1
+			WHEN r.step = 'greeting' AND r.limit_kind <> 'send_api' THEN COALESCE(cm.commented_at + make_interval(secs => $5), '-infinity') <= $1
+			ELSE COALESCE(c.window_until, '-infinity') <= $1 END`,
+		now, engine.ButtonLifetime.Seconds(), engine.PublicReplySlot.Seconds(), engine.FollowCheckSlot.Seconds(),
+		engine.GreetingDeadline.Seconds())
 	if err != nil {
 		return err
 	}
@@ -136,21 +158,15 @@ func sweepDeadlines(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock) er
 			if err != nil {
 				return err
 			}
-			var window, commented *time.Time
-			err = tx.QueryRow(ctx, `SELECT c.window_until, (SELECT commented_at FROM comments WHERE comment_id = $2)
-				FROM contacts c WHERE c.id = $1`, r.ContactID, r.CommentID).Scan(&window, &commented)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil // contact deleted; the deletion removes the run
-			}
-			if err != nil {
-				return fmt.Errorf("sweep: contact of run %d: %w", r.ID, err)
+			contact, ok, err := engine.LoadTargets(ctx, tx, r)
+			if err != nil || !ok { // contact deleted: the deletion removes the run
+				return err
 			}
 			var commentedAt time.Time
-			if commented != nil {
-				commentedAt = *commented
-				r.CommentedAt = commented
+			if r.CommentedAt != nil {
+				commentedAt = *r.CommentedAt
 			}
-			if engine.Deadline(r.Step, *r, model.Contact{WindowUntil: window}, commentedAt).After(now) {
+			if engine.Deadline(r.Step, *r, contact, commentedAt).After(now) {
 				return nil
 			}
 			return engine.ApplyDeadlineRule(ctx, tx, clk, r)
