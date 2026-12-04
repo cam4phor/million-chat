@@ -1,5 +1,5 @@
-# Scrapes the admin listener at the compose service name (Task 15 wires this
-# file into compose.yaml). /metrics needs no session and is not on the public
+# Scrapes the admin listener at the compose service name (compose.yaml mounts this
+# file into the prometheus service). /metrics needs no session and is not on the public
 # listener.
 global:
   scrape_interval: 15s
@@ -9,4 +9,4 @@ scrape_configs:
   - job_name: mc
     metrics_path: /metrics
     static_configs:
-      - targets: ["mc:8081"]
+      - targets: ["app:8081"]

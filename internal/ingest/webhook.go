@@ -274,6 +274,15 @@ func (h *handler) storeComment(ctx context.Context, tx pgx.Tx, e entry, acctID i
 	return insertComment(ctx, tx, h.river, acctID, e.ID, v.ID, v.Media.ID, v.Text, value, time.Unix(e.Time, 0).UTC(), now)
 }
 
+// StoreEntry is the T1 per-entry path (the entry's account lookup, its
+// comments and its messaging items) for an entry that did not arrive in a
+// webhook request: `mc replay-dead-letters` sends dead letters back through
+// it. raw is one element of the payload's entry array. The caller owns tx
+// and decides what an error means (a savepoint to roll back, for one).
+func StoreEntry(ctx context.Context, tx pgx.Tx, riv *river.Client[pgx.Tx], raw json.RawMessage, now time.Time) error {
+	return (&handler{river: riv}).storeEntry(ctx, tx, raw, now)
+}
+
 // StoreComment is the T1 comment path for a comment that did not arrive by
 // webhook (the backfill, design §8.8): the same insert, the same dedup on
 // comment_id and the same route job as a webhook comment. acct is

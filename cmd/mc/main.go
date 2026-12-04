@@ -9,13 +9,14 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/observe"
 	"github.com/million-chat/mc/internal/store"
 )
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: mc migrate | mc run | mc admin set-password --email E")
+		fmt.Fprintln(os.Stderr, "usage: mc migrate | mc run | mc admin set-password --email E | mc resubscribe | mc replay-dead-letters [--dry-run] | mc healthcheck")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -42,6 +43,39 @@ func main() {
 			return admin(ctx, pool, os.Args[2:], os.Stdin)
 		}); err != nil {
 			fmt.Fprintln(os.Stderr, "mc admin:", err)
+			os.Exit(1)
+		}
+	case "resubscribe":
+		cfg, err := loadConfig(os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "mc resubscribe:", err)
+			os.Exit(1)
+		}
+		if err := withDB(context.Background(), func(ctx context.Context, pool *pgxpool.Pool) error {
+			return runResubscribe(ctx, pool, cfg, os.Stdout)
+		}); err != nil {
+			fmt.Fprintln(os.Stderr, "mc resubscribe:", err)
+			os.Exit(1)
+		}
+	case "replay-dead-letters":
+		dryRun := len(os.Args) > 2 && os.Args[2] == "--dry-run"
+		if len(os.Args) > 2 && !dryRun {
+			fmt.Fprintln(os.Stderr, "usage: mc replay-dead-letters [--dry-run]")
+			os.Exit(2)
+		}
+		if err := withDB(context.Background(), func(ctx context.Context, pool *pgxpool.Pool) error {
+			riv, err := insertOnly(pool)
+			if err != nil {
+				return err
+			}
+			return replayDeadLetters(ctx, pool, clock.System{}, riv, dryRun, os.Stdout)
+		}); err != nil {
+			fmt.Fprintln(os.Stderr, "mc replay-dead-letters:", err)
+			os.Exit(1)
+		}
+	case "healthcheck":
+		if err := healthcheck(healthURL(os.Getenv("MC_ADMIN_ADDR")), healthTimeout); err != nil {
+			fmt.Fprintln(os.Stderr, "mc healthcheck:", err)
 			os.Exit(1)
 		}
 	default:

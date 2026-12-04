@@ -218,6 +218,8 @@ The job queue is **River** (https://riverqueue.com), a Go library that keeps job
 | deletion_requests | code (pk), ig_account_id (nullable), ig_user_id, status, created_at | Meta data-deletion callbacks; `code` is the confirmation code on the status page (§9.1) |
 | river_job | River's own schema | args carry run_id and attempt |
 
+Migrations 0004 to 0007 add `run_events`, `message_dedup.routed_at`, the web tables above (`sessions`, `login_failures`, `oauth_states`, `deletion_requests`), the `ig_accounts` profile columns, the `draft` workflow status, and the retention indexes (on `runs`, `contacts`, `comments`, `message_dedup`, `dead_letters`, `run_events`, `sessions`, `login_failures` and `oauth_states`; indexes are in the migration files, not listed here).
+
 Run states: Queued, Held, Dispatched, Calling, Waiting, Done, Failed, Expired (§8.5). The step's bucket is read from the step table (§8.4), not stored.
 
 Terms: `ig_user_id` is the person's Instagram-scoped id; `mid` is Meta's message id.

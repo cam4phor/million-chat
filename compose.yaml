@@ -1,0 +1,144 @@
+# million-chat self-host stack. Guide: docs/docker.md.
+#
+# Secrets live in an env file that is never committed (mc.env by default; set
+# MC_ENV_FILE to use another path). docs/docker.md lists every value.
+#
+#   docker compose up -d                          # postgres, migrate, app, cloudflared, backup
+#   docker compose --profile monitoring up -d     # adds prometheus and grafana
+
+x-env-file: &env-file
+  - path: ${MC_ENV_FILE:-mc.env}
+    required: false
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    env_file: *env-file # POSTGRES_PASSWORD
+    environment:
+      POSTGRES_USER: mc
+      POSTGRES_DB: mc
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mc -d mc"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 1g
+
+  # One-shot: applies the migrations, then exits. app starts only after it
+  # exits 0.
+  migrate:
+    build: .
+    image: mc:local
+    command: ["migrate"]
+    env_file: *env-file # DATABASE_URL
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    build: .
+    image: mc:local
+    command: ["run"]
+    restart: unless-stopped
+    env_file: *env-file
+    environment:
+      # The public listener (/webhook, /meta/*, /healthz) is on the compose
+      # network only: cloudflared reaches it as app:8080, nothing is published.
+      MC_ADDR: ":8080"
+      # The admin listener (UI, /api, /auth, /metrics) binds all interfaces
+      # inside the container, but is published on the host's loopback only.
+      MC_ADMIN_ADDR: "0.0.0.0:8081"
+    expose:
+      - "8080"
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    # Distroless has no curl: `mc healthcheck` asks 127.0.0.1:<admin port>/healthz.
+    healthcheck:
+      test: ["CMD", "/mc", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
+    mem_limit: 1g
+
+  # A named tunnel started from TUNNEL_TOKEN. The ingress rules live with the
+  # tunnel's public hostname in the Cloudflare Zero Trust dashboard (a token
+  # tunnel takes its rules from there). Set exactly these, in this order:
+  #   1. path ^/webhook$   -> service http://app:8080
+  #   2. path ^/meta/.*    -> service http://app:8080
+  #   3. path ^/healthz$   -> service http://app:8080   (the outside uptime probe)
+  #   4. (catch-all)       -> service http_status:404
+  # Nothing else is exposed: the UI, /api and /metrics stay on the admin listener.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    env_file: *env-file # TUNNEL_TOKEN
+    depends_on:
+      - app
+
+  # A gzipped pg_dump to ./backups at start and then every night at 03:00 UTC;
+  # dumps older than 14 days are deleted.
+  backup:
+    image: postgres:17
+    restart: unless-stopped
+    env_file: *env-file # POSTGRES_PASSWORD
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backups:/backups
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        set -o pipefail
+        while true; do
+          f=/backups/mc-$$(date -u +%Y%m%d-%H%M%S).sql.gz
+          if PGPASSWORD="$$POSTGRES_PASSWORD" pg_dump -h postgres -U mc mc | gzip > "$$f.tmp"; then
+            mv "$$f.tmp" "$$f"
+            echo "backup written: $$f"
+          else
+            echo "backup FAILED" >&2
+          fi
+          find /backups -name 'mc-*.sql.gz' -mtime +14 -delete
+          find /backups -name 'mc-*.tmp' -mmin +60 -delete
+          sleep $$(( (86400 + 10800 - $$(date -u +%s) % 86400) % 86400 + 1 ))
+        done
+
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:latest
+    restart: unless-stopped
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - promdata:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - app
+
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:latest
+    restart: unless-stopped
+    volumes:
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  pgdata:
+  promdata:
+  grafanadata:

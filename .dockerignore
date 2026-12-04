@@ -1,0 +1,15 @@
+.git
+.github
+.claude
+.vscode
+.superpowers
+.archify
+.repowise
+explainer
+docs
+backups
+mc.env
+.env
+.env.*
+*.md
+compose*.yaml
