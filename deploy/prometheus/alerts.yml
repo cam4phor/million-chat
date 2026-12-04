@@ -21,7 +21,7 @@ groups:
         labels: {severity: ticket}
         annotations: {summary: "More than 0.1% of messages in the last hour are delivery uncertain"}
       - alert: TokenExpiringSoon
-        expr: mc_token_expires_seconds < 7 * 86400
+        expr: mc_token_expires_seconds < 604800
         labels: {severity: ticket}
         annotations: {summary: "An account token expires within 7 days (account_id label)"}
       - alert: MetaAppUsageHigh

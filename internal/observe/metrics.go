@@ -36,10 +36,8 @@ type Metrics struct {
 	uncertain    prometheus.Counter
 	metaCalls    *prometheus.CounterVec
 	appUsage     prometheus.Gauge
-	paused       *prometheus.GaugeVec
-	tokenExpires *prometheus.GaugeVec
+	state        *stateCollector
 	resubscribed prometheus.Counter
-	sentToday    *prometheus.GaugeVec
 }
 
 // New builds the metrics on a dedicated registry.
@@ -55,13 +53,11 @@ func New() *Metrics {
 		uncertain:    prometheus.NewCounter(prometheus.CounterOpts{Name: "mc_delivery_uncertain_total", Help: "Sends whose delivery is uncertain."}),
 		metaCalls:    prometheus.NewCounterVec(prometheus.CounterOpts{Name: "mc_meta_calls_total", Help: "Meta calls by kind and HTTP status (0: no response)."}, []string{"kind", "status"}),
 		appUsage:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "mc_meta_app_usage_percent", Help: "Largest X-App-Usage figure last seen."}),
-		paused:       prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "mc_account_paused", Help: "1 while the account is paused."}, []string{"account_id", "reason"}),
-		tokenExpires: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "mc_token_expires_seconds", Help: "Seconds until the account's token expires."}, []string{"account_id"}),
+		state:        newStateCollector(),
 		resubscribed: prometheus.NewCounter(prometheus.CounterOpts{Name: "mc_account_resubscribed_total", Help: "Webhook subscriptions the hourly check had to restore."}),
-		sentToday:    prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "mc_messages_sent_today", Help: "Messages sent since UTC midnight (inbox guard)."}, []string{"account_id"}),
 	}
 	m.reg.MustRegister(m.webhookReqs, m.webhookDur, m.deadLetters, m.lag, m.stepOutcomes, m.sendMessages,
-		m.uncertain, m.metaCalls, m.appUsage, m.paused, m.tokenExpires, m.resubscribed, m.sentToday)
+		m.uncertain, m.metaCalls, m.appUsage, m.resubscribed, m.state)
 	return m
 }
 

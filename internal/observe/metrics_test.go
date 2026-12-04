@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/ingest"
 	"github.com/million-chat/mc/internal/observe"
 	"github.com/million-chat/mc/internal/scenario"
@@ -64,6 +65,43 @@ func TestMetrics_Registered(t *testing.T) {
 	m.Call("send", 200, 0, -1)
 	if !strings.Contains(scrape(t, m), "mc_meta_app_usage_percent 91") {
 		t.Error("usage -1 changed the gauge")
+	}
+}
+
+func counterValue(t *testing.T, out, name string) string {
+	t.Helper()
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, name+" ") {
+			return strings.TrimPrefix(l, name+" ")
+		}
+	}
+	t.Fatalf("%s not in output", name)
+	return ""
+}
+
+// The 0.1% alert divides these two counters, so their classification is exact:
+// only message steps count, a sent message is Next or Done, and Uncertain and
+// Check are both sent and uncertain. Reads, throttles and failures count as
+// neither.
+func TestStepOutcome_SendAndUncertainCounters(t *testing.T) {
+	m := observe.New()
+	for _, c := range []struct{ step, outcome string }{
+		{"greeting", "Next"}, {"link", "Done"}, {"follow_ask", "Next"}, {"public_reply", "Done"}, // 4 sent
+		{"greeting", "Uncertain"}, {"link", "Check"}, // 2 sent and uncertain
+		{"delivery_check", "Next"}, {"follow_check", "Next"}, {"follow_check", "Skip"}, // reads: nothing
+		{"link", "Throttle"}, {"greeting", "Retry"}, {"link", "Fail"}, {"greeting", "PauseAccount"}, {"greeting", "Skip"}, // no message
+	} {
+		m.StepOutcome(c.step, c.outcome)
+	}
+	out := scrape(t, m)
+	if got := counterValue(t, out, "mc_send_api_messages_total"); got != "6" {
+		t.Errorf("send messages = %s, want 6", got)
+	}
+	if got := counterValue(t, out, "mc_delivery_uncertain_total"); got != "2" {
+		t.Errorf("uncertain = %s, want 2", got)
+	}
+	if !strings.Contains(out, `mc_step_outcomes_total{outcome="Next",step="delivery_check"} 1`) {
+		t.Error("every outcome is still counted by step and outcome")
 	}
 }
 
@@ -139,6 +177,16 @@ func TestQuerySnapshot(t *testing.T) {
 	if s.DispatcherLag != 0 {
 		t.Errorf("paused lag = %v, want 0", s.DispatcherLag)
 	}
+	// The pause row was not written by the 368 event (its end is not event
+	// time + the 368 pause): the reason is unknown, not a stale code.
+	if len(s.Paused) != 1 || s.Paused[0].Reason != "unknown" {
+		t.Errorf("unmatched pause = %+v, want reason unknown", s.Paused)
+	}
+	w.Pool.Exec(w.Ctx, `UPDATE rate_buckets SET paused_until = $2 WHERE ig_account_id = $1 AND limit_kind = 'all'`, acct, now.Add(engine.Code368Pause))
+	s, err = observe.QuerySnapshot(w.Ctx, w.Pool, now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got := s.SentToday[acct]; got != 1 {
 		t.Errorf("sent today = %d, want 1 (greeting only: reads, failures and yesterday excluded)", got)
 	}
@@ -160,6 +208,7 @@ func TestAlertsFile(t *testing.T) {
 			Rules []struct {
 				Alert string `yaml:"alert"`
 				Expr  string `yaml:"expr"`
+				For   string `yaml:"for"`
 			} `yaml:"rules"`
 		} `yaml:"groups"`
 	}
@@ -171,10 +220,12 @@ func TestAlertsFile(t *testing.T) {
 		known[n] = true
 	}
 	have := map[string]bool{}
+	rules := map[string]struct{ Expr, For string }{}
 	re := regexp.MustCompile(`mc_[a-z_]+`)
 	for _, g := range f.Groups {
 		for _, r := range g.Rules {
 			have[r.Alert] = true
+			rules[r.Alert] = struct{ Expr, For string }{r.Expr, r.For}
 			if r.Expr == "" {
 				t.Errorf("%s: empty expr", r.Alert)
 			}
@@ -190,5 +241,23 @@ func TestAlertsFile(t *testing.T) {
 		if !have[a] {
 			t.Errorf("alert %s missing", a)
 		}
+	}
+	// The thresholds of design §9.3 are pinned.
+	for _, c := range []struct{ alert, lit string }{
+		{"WebhookServerErrors", `code=~"5.."`},
+		{"DispatcherLag", "> 10"},
+		{"DeliveryUncertainRatio", "[1h]"},
+		{"DeliveryUncertainRatio", "> 0.001"},
+		{"TokenExpiringSoon", "< 604800"},
+		{"MetaAppUsageHigh", "> 80"},
+		{"InboxGuard", ">= 60000"},
+	} {
+		r := rules[c.alert]
+		if !strings.Contains(r.Expr, c.lit) {
+			t.Errorf("%s: expr %q lacks %q", c.alert, r.Expr, c.lit)
+		}
+	}
+	if rules["WebhookServerErrors"].For != "2m" {
+		t.Errorf("WebhookServerErrors for = %q, want 2m", rules["WebhookServerErrors"].For)
 	}
 }
