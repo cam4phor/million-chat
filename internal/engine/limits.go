@@ -8,6 +8,7 @@ const (
 	PrivateReplyRampPerHour  = 50 // added per 24 busy hours
 	PrivateReplyCeilingHour  = 750
 	PrivateReplyFloorHour    = 100
+	RampHoldAfterThrottle    = 24 * time.Hour // no climb for this long after a throttle
 	SendAPIPerSecond         = 100
 	CommentReplyPerHour      = 80
 	ProfileReadPerHour       = 200

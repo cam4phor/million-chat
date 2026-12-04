@@ -20,12 +20,12 @@ import (
 
 	"github.com/million-chat/mc/internal/actions"
 	"github.com/million-chat/mc/internal/clock"
+	"github.com/million-chat/mc/internal/dispatch"
 	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/ingest"
 	"github.com/million-chat/mc/internal/meta/metafake"
 	"github.com/million-chat/mc/internal/model"
 	"github.com/million-chat/mc/internal/router"
-	"github.com/million-chat/mc/internal/store"
 	"github.com/million-chat/mc/internal/store/storetest"
 )
 
@@ -316,52 +316,23 @@ func (w *World) Echo(acct int64, user, text string) {
 	w.workRouteJobs()
 }
 
-// Tick runs one dispatcher tick, works every released step job, then route
-// jobs. Until Task 10 swaps in dispatch.Tick, the dispatcher is naive (R25a):
-// every due Queued run whose bucket and `all` row are not paused is released,
-// in created_at order, with no rate.
+// StepWorkers is the step-worker count the World's dispatcher shares out
+// (design §3.2 default).
+const StepWorkers = 200
+
+// Tick runs one dispatcher tick (dispatch.Tick under the dispatcher's
+// advisory lock), works every released step job, then route jobs.
 func (w *World) Tick() {
 	w.T.Helper()
 	w.workRouteJobs()
-	w.release()
-	w.workStepJobs()
-	w.workRouteJobs()
-}
-
-// release is the naive dispatcher: each due run goes Dispatched and gets its
-// step job, in one transaction.
-func (w *World) release() {
-	w.T.Helper()
-	err := store.InTx(w.Ctx, w.Pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(w.Ctx, `SELECT r.id, r.step, r.attempt FROM runs r
-			WHERE r.state = 'Queued' AND r.due_at <= $1 AND NOT EXISTS (SELECT 1 FROM rate_buckets b
-				WHERE b.ig_account_id = r.ig_account_id AND b.limit_kind IN (r.limit_kind, 'all') AND b.paused_until > $1)
-			ORDER BY r.created_at, r.id FOR UPDATE OF r`, w.Clock.Now())
-		if err != nil {
-			return err
-		}
-		var due []engine.StepJob
-		var ids []int64
-		var a engine.StepArgs
-		var step model.Step
-		if _, err := pgx.ForEachRow(rows, []any{&a.RunID, &step, &a.Attempt}, func() error {
-			due = append(due, engine.ArgsFor(step, a))
-			ids = append(ids, a.RunID)
-			return nil
-		}); err != nil {
-			return err
-		}
-		for _, args := range due {
-			if _, err := w.River.InsertTx(w.Ctx, tx, args, nil); err != nil {
-				return err
-			}
-		}
-		_, err = tx.Exec(w.Ctx, `UPDATE runs SET state = 'Dispatched' WHERE id = ANY($1)`, ids)
-		return err
+	_, err := dispatch.WithAdvisoryLock(w.Ctx, w.Pool, dispatch.LockDispatcher, func(pgx.Tx) error {
+		return dispatch.Tick(w.Ctx, w.Pool, w.Clock, w.River, StepWorkers)
 	})
 	if err != nil {
-		w.T.Fatalf("scenario: release: %v", err)
+		w.T.Fatalf("scenario: dispatcher tick: %v", err)
 	}
+	w.workStepJobs()
+	w.workRouteJobs()
 }
 
 // stepKinds are the River kinds of the six step jobs.

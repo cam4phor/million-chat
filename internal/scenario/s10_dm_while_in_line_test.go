@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/million-chat/mc/internal/engine"
+	"github.com/million-chat/mc/internal/meta/metafake"
 	"github.com/million-chat/mc/internal/model"
 )
 
@@ -44,7 +45,13 @@ func TestS10_DMWhileInLine(t *testing.T) {
 		t.Fatalf("runs = %d, want 500", w.RunCount())
 	}
 	t.Run("DM greeting without buttons, then follow_check", func(t *testing.T) {
-		t.Skip("needs Task 10")
 		w.Tick()
+		calls := w.Meta.Calls()
+		if len(calls) != 1 || calls[0].Kind != metafake.KindSendDM || calls[0].IGUserID != "ann" || len(calls[0].Buttons) != 0 {
+			t.Fatalf("calls = %+v, want one DM greeting to ann without buttons", calls)
+		}
+		if got := w.RunOf(wf, "ann"); got.Step != model.StepFollowCheck || got.State != model.StateQueued {
+			t.Fatalf("run = %+v, want Queued on follow_check", got)
+		}
 	})
 }

@@ -10,7 +10,6 @@ import (
 // TestS04_PublicReplyFull: no comment_reply slot within 60 s skips the public
 // reply and the run moves to the greeting.
 func TestS04_PublicReplyFull(t *testing.T) {
-	t.Skip("needs Task 10")
 	w := New(t)
 	acct := w.Account("acct")
 	wf, media := w.Reel(acct, ReelOpts{Steps: []model.StepSpec{{Kind: "public_reply"}, {Kind: "greeting"}}})

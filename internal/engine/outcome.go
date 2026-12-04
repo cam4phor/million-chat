@@ -128,7 +128,8 @@ func Apply(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, o mode
 // PauseBucket raises paused_until for an account (R25b, design §8.6–8.7).
 // Code 368 pauses the `all` row 24 h; code 190 pauses it until the account is
 // reconnected; any other code is a throttle on kind's row: 90 s × 2^level,
-// capped at 600 s, then level + 1. A pause never moves earlier.
+// capped at 600 s, then level + 1; on private_reply it also cuts the ramp
+// (rate halved, floor 100/h, held 24 h). A pause never moves earlier.
 func PauseBucket(ctx context.Context, tx pgx.Tx, clk clock.Clock, acct int64, kind model.LimitKind, o model.Outcome) error {
 	now := clk.Now()
 	var err error
@@ -141,11 +142,19 @@ func PauseBucket(ctx context.Context, tx pgx.Tx, clk clock.Clock, acct int64, ki
 		_, err = tx.Exec(ctx, `UPDATE rate_buckets SET paused_until = GREATEST(paused_until, $2)
 			WHERE ig_account_id = $1 AND limit_kind = 'all'`, acct, until)
 	default:
+		// A throttle on the greeting bucket also cuts the ramp (design §8.6,
+		// R28e): halve the rate (floor 100/h), restart the busy-hour count and
+		// hold the rate for 24 h. Every throttle marks the hour not clean.
 		_, err = tx.Exec(ctx, `UPDATE rate_buckets
 			SET paused_until = GREATEST(paused_until, $3::timestamptz + make_interval(secs => LEAST($4 * power(2, backoff_level), $5))),
-			    backoff_level = backoff_level + 1
+			    backoff_level = backoff_level + 1,
+			    hour_throttled = true,
+			    rate = CASE WHEN limit_kind = 'private_reply' THEN GREATEST($6, rate / 2) ELSE rate END,
+			    busy_clean_hours = CASE WHEN limit_kind = 'private_reply' THEN 0 ELSE busy_clean_hours END,
+			    ramp_hold_until = CASE WHEN limit_kind = 'private_reply' THEN $3::timestamptz + make_interval(secs => $7) ELSE ramp_hold_until END
 			WHERE ig_account_id = $1 AND limit_kind = $2`,
-			acct, kind, now, ThrottleBackoff.Seconds(), ThrottleBackoffMax.Seconds())
+			acct, kind, now, ThrottleBackoff.Seconds(), ThrottleBackoffMax.Seconds(),
+			float64(PrivateReplyFloorHour), RampHoldAfterThrottle.Seconds())
 	}
 	if err != nil {
 		return fmt.Errorf("outcome: pause %s for account %d: %w", kind, acct, err)

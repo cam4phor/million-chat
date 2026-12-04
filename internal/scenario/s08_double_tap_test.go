@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/million-chat/mc/internal/meta/metafake"
 	"github.com/million-chat/mc/internal/model"
 )
 
@@ -52,7 +53,15 @@ func TestS08_DoubleTap(t *testing.T) {
 		t.Fatalf("ledger rows = %d, want 1 (greeting sent)", n)
 	}
 	t.Run("one follow check total", func(t *testing.T) {
-		t.Skip("needs Task 10")
 		w.RunFor(time.Minute)
+		var checks int
+		for _, c := range w.Meta.Calls() {
+			if c.Kind == metafake.KindFollowCheck {
+				checks++
+			}
+		}
+		if checks != 1 {
+			t.Fatalf("follow checks = %d, want 1 (calls %+v)", checks, w.Meta.Calls())
+		}
 	})
 }
