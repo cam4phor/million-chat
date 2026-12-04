@@ -13,7 +13,7 @@ import (
 // Publish validation (design §4.1 item 6, R21).
 
 const (
-	maxSteps        = 3
+	maxSteps        = 4
 	maxKeywordChars = 30
 	stepOrderHelp   = "steps go public reply, greeting, follow gate, link"
 )

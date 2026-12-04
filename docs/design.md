@@ -44,7 +44,7 @@ Weak points 1–3 could be patched in place. The rest needs a new structure (one
 1. Comment-to-DM automation for **any reel of any connected Instagram professional account**.
 2. **Two reels never mix**, including two reels of the same account that use the same keyword.
 3. One sign-in can own 1–n Instagram accounts.
-4. A workflow is a **trigger plus up to 3 actions**. Actions are generic. Planned for the first release: public reply, greeting, follow gate, send link. Later: calendar link, payment link, outside webhooks.
+4. A workflow is a **trigger plus up to 4 actions**. Actions are generic. Planned for the first release: public reply, greeting, follow gate, send link. Later: calendar link, payment link, outside webhooks.
 5. **Scale:** 1,000,000 comments in one day across up to 1,000 accounts. The whole system is estimated to fit on **one pod with 2 vCPU and 4 GB RAM** (§5, to be confirmed by load test).
 6. **Reach for one high-volume account:** greet up to 750 commenters per hour per account, backing off on the first throttle (§8.6), and serve the rest over the Send API path (§8.2).
 7. Two editions from day one: open source with a Docker guide, and a paid hosted edition, both with the builder UI (§9.7).
@@ -486,7 +486,7 @@ Every rule in §8 was checked against these timelines on 4 Dec 2026, and each on
 
 ### 9.6 Builder UI
 
-Screens: Reels grid · Workflow editor (reel pinned in the header, trigger plus actions 1–3, the follow gate shown inside its action, DM keyword field showing which other reels share it, phone preview) · Review & publish · Ledger (with the Test run filter) · Queue view · Settings.
+Screens: Reels grid · Workflow editor (reel pinned in the header, trigger plus actions 1–4, the follow gate shown inside its action, DM keyword field showing which other reels share it, phone preview) · Review & publish · Ledger (with the Test run filter) · Queue view · Settings.
 
 ### 9.7 Editions
 

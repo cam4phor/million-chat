@@ -23,7 +23,7 @@ import (
 const (
 	captionChars = 60
 	idSuffixLen  = 6
-	editorSlots  = 3
+	editorSlots  = 4
 )
 
 // stepKinds are the choices of an editor slot, in the order a workflow runs them.
