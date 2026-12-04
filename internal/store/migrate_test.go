@@ -148,3 +148,30 @@ func TestMigrate_CreatesSchema(t *testing.T) {
 		t.Errorf("partial index on runs missing: %v", err)
 	}
 }
+
+func TestMigrate_DeletingContactRemovesItsData(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	if err := store.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, pool, `INSERT INTO users (email) VALUES ('a@example.com')`)
+	mustExec(t, pool, `INSERT INTO workspaces (owner_id) VALUES (1)`)
+	mustExec(t, pool, `INSERT INTO ig_accounts (workspace_id, ig_user_id) VALUES (1, 'ig1')`)
+	mustExec(t, pool, `INSERT INTO workflows (ig_account_id, media_id) VALUES (1, 'm1')`)
+	mustExec(t, pool, `INSERT INTO contacts (ig_account_id, ig_user_id) VALUES (1, 'u1')`)
+	mustExec(t, pool, `INSERT INTO comments (comment_id, ig_account_id, media_id, contact_id, text, commented_at, received_at)
+		VALUES ('c1', 1, 'm1', 1, 'LINK', now(), now())`)
+	mustExec(t, pool, `INSERT INTO runs (workflow_id, comment_id, contact_id, ig_account_id, origin, state, step, limit_kind, created_at, due_at)
+		VALUES (1, 'c1', 1, 1, 'comment', 'Queued', 'greeting', 'private_reply', now(), now())`)
+	mustExec(t, pool, `INSERT INTO run_steps (run_id, step, attempt, state, done_at) VALUES (1, 'greeting', 1, 'sent', now())`)
+
+	mustExec(t, pool, `DELETE FROM contacts WHERE id = 1`)
+
+	for _, tb := range []string{"comments", "runs", "run_steps"} {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+tb).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s rows after contact delete = %d (err=%v), want 0", tb, n, err)
+		}
+	}
+}

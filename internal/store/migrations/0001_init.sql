@@ -51,7 +51,7 @@ CREATE TABLE comments (
     comment_id    text PRIMARY KEY,
     ig_account_id bigint NOT NULL REFERENCES ig_accounts (id),
     media_id      text NOT NULL,
-    contact_id    bigint REFERENCES contacts (id) ON DELETE SET NULL,
+    contact_id    bigint REFERENCES contacts (id) ON DELETE CASCADE,
     text          text NOT NULL DEFAULT '',
     payload       jsonb,
     commented_at  timestamptz NOT NULL,
