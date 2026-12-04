@@ -405,7 +405,7 @@ func TestRamp(t *testing.T) {
 		throttle(t, w, acct) // 200 → 100
 		w.Clock.Advance(engine.ThrottleBackoff)
 		throttle(t, w, acct) // 100 → 50, floor 100
-		if b := readBucket(t, w, acct); b.rate != engine.PrivateReplyFloorHour || b.backoff != 2 {
+		if b := readBucket(t, w, acct); b.rate != float64(engine.PrivateReplyFloorHour) || b.backoff != 2 {
 			t.Fatalf("%+v, want 100/h, backoff 2", b)
 		}
 	})

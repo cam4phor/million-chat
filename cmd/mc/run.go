@@ -21,6 +21,7 @@ import (
 	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/ingest"
+	"github.com/million-chat/mc/internal/limits"
 	"github.com/million-chat/mc/internal/meta"
 	"github.com/million-chat/mc/internal/model"
 	"github.com/million-chat/mc/internal/router"
@@ -85,6 +86,15 @@ func wire(pool *pgxpool.Pool, cfg config, clk clock.Clock, m meta.Meta) (*river.
 // softly (running jobs finish) and is cancelled if that takes too long, then
 // the pool closes.
 func run(ctx context.Context, cfg config) error {
+	lim := limits.Default()
+	if cfg.LimitsFile != "" {
+		var err error
+		if lim, err = limits.Load(cfg.LimitsFile); err != nil {
+			return err
+		}
+	}
+	limits.Apply(lim)
+
 	pool, err := store.OpenSized(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {
 		return err

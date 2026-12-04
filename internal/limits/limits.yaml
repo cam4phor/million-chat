@@ -1,0 +1,37 @@
+# Rates and timings (design §9.4). Every key is optional in a file passed via
+# MC_LIMITS_FILE; missing keys keep the values below. Durations are Go
+# duration strings such as 156h or 90s. A retention: section joins later.
+
+private_reply:
+  start_per_hour: 200
+  ramp_per_hour: 50 # added per 24 busy hours
+  ceiling_per_hour: 750 # Meta's hard limit; may not be raised
+  floor_per_hour: 100
+
+send_api:
+  per_second: 100
+
+comment_reply:
+  per_hour: 80
+
+profile_read:
+  per_hour: 200
+
+conv_read:
+  per_second: 2
+
+timings:
+  ramp_hold_after_throttle: 24h
+  window_margin: 23h
+  greeting_deadline: 156h # 6.5 days
+  button_lifetime: 168h
+  public_reply_slot: 60s
+  follow_check_slot: 5s
+  delivery_check_wait: 30s
+  throttle_backoff: 90s
+  throttle_backoff_max: 600s
+  code_368_pause: 24h
+  repeat_comment_resend: 1h
+  retry_backoff: 30s
+  retry_backoff_max: 10m
+  max_retries: 6

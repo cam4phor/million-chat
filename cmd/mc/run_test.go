@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -124,5 +126,28 @@ func TestLoadConfig_DBMaxConns(t *testing.T) {
 		if _, err := loadConfig(env(base)); err == nil || !strings.Contains(err.Error(), "MC_DB_MAX_CONNS") {
 			t.Errorf("%q: err = %v", bad, err)
 		}
+	}
+}
+
+func TestLoadConfig_LimitsFile(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b"}
+	cfg, err := loadConfig(env(base))
+	if err != nil || cfg.LimitsFile != "" {
+		t.Fatalf("unset: cfg.LimitsFile = %q, err = %v", cfg.LimitsFile, err)
+	}
+	base["MC_LIMITS_FILE"] = "/etc/mc/limits.yaml"
+	if cfg, err = loadConfig(env(base)); err != nil || cfg.LimitsFile != "/etc/mc/limits.yaml" {
+		t.Fatalf("set: cfg.LimitsFile = %q, err = %v", cfg.LimitsFile, err)
+	}
+}
+
+func TestRun_BadLimitsFileNamesFileNotContent(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "limits.yaml")
+	if err := os.WriteFile(p, []byte("send_api: {per_second: 0}\nsecret_marker: hunter2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := run(context.Background(), config{LimitsFile: p})
+	if err == nil || !strings.Contains(err.Error(), p) || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("err = %v, want it to name %s and not echo the content", err, p)
 	}
 }

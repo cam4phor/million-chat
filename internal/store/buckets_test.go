@@ -32,11 +32,11 @@ func TestCreateBuckets(t *testing.T) {
 		}
 	}
 	want := map[model.LimitKind][2]float64{
-		model.LimitPrivateReply: {engine.PrivateReplyStartPerHour, engine.PrivateReplyCeilingHour},
-		model.LimitSendAPI:      {engine.SendAPIPerSecond * 3600, engine.SendAPIPerSecond * 3600},
-		model.LimitCommentReply: {engine.CommentReplyPerHour, engine.CommentReplyPerHour},
-		model.LimitProfileRead:  {engine.ProfileReadPerHour, engine.ProfileReadPerHour},
-		model.LimitConvRead:     {engine.ConvReadPerSecond * 3600, engine.ConvReadPerSecond * 3600},
+		model.LimitPrivateReply: {float64(engine.PrivateReplyStartPerHour), float64(engine.PrivateReplyCeilingHour)},
+		model.LimitSendAPI:      {float64(engine.SendAPIPerSecond * 3600), float64(engine.SendAPIPerSecond * 3600)},
+		model.LimitCommentReply: {float64(engine.CommentReplyPerHour), float64(engine.CommentReplyPerHour)},
+		model.LimitProfileRead:  {float64(engine.ProfileReadPerHour), float64(engine.ProfileReadPerHour)},
+		model.LimitConvRead:     {float64(engine.ConvReadPerSecond * 3600), float64(engine.ConvReadPerSecond * 3600)},
 		model.LimitAll:          {0, 0},
 	}
 	rows, err := pool.Query(ctx, `SELECT limit_kind, rate, ceiling, next_slot FROM rate_buckets WHERE ig_account_id = $1`, acct)

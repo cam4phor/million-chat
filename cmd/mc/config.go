@@ -15,6 +15,7 @@ type config struct {
 	StepWorkers int    // MC_STEP_WORKERS, default 200 (design §3.2)
 	Addr        string // MC_ADDR, default :8080
 	DBMaxConns  int    // MC_DB_MAX_CONNS, default 40
+	LimitsFile  string // MC_LIMITS_FILE, optional; embedded defaults when unset (design §9.4)
 }
 
 // loadConfig reads the settings through getenv. An error names the variable,
@@ -27,6 +28,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		StepWorkers: 200,
 		Addr:        ":8080",
 		DBMaxConns:  40,
+		LimitsFile:  getenv("MC_LIMITS_FILE"),
 	}
 	var errs []error
 	for _, v := range []struct{ name, val string }{
