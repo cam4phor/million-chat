@@ -67,3 +67,34 @@ func TestRoute_PausedWorkflowHeld(t *testing.T) {
 		t.Fatalf("state = %s, want Held", run.State)
 	}
 }
+
+// TestTap_WrongSenderRejected: a tap is accepted only from the run's own
+// contact, on the run's own account.
+func TestTap_WrongSenderRejected(t *testing.T) {
+	w := New(t)
+	acct := w.Account("creator")
+	other := w.Account("other")
+	wf, media := w.Reel(acct, ReelOpts{})
+	w.Comment(acct, media, "riya", "link")
+	run := w.RunOf(wf, "riya")
+	w.sentWaiting(run.ID, "greeting")
+	before := w.RunOf(wf, "riya")
+
+	w.Tap(acct, "mallory", w.Payload(run.ID, "greeting")) // another person
+	w.Tap(other, "riya", w.Payload(run.ID, "greeting"))   // another account's entry
+	w.Tap(acct, "riya", "r:999999:greeting")              // no such run
+	w.Tap(acct, "riya", "r:notanumber:greeting")          // malformed
+	sameRun(t, before, w.RunOf(wf, "riya"))
+	var windows int
+	if err := w.Pool.QueryRow(w.Ctx, `SELECT count(*) FROM contacts WHERE window_until IS NOT NULL`).Scan(&windows); err != nil {
+		t.Fatal(err)
+	}
+	if windows != 0 {
+		t.Fatalf("contacts with a window = %d, want 0 (rejected taps do not open it)", windows)
+	}
+
+	w.Tap(acct, "riya", w.Payload(run.ID, "greeting"))
+	if after := w.RunOf(wf, "riya"); after.Step != "follow_check" {
+		t.Fatalf("riya's own tap: run = %+v, want follow_check", after)
+	}
+}

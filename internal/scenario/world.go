@@ -18,6 +18,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 
+	"github.com/million-chat/mc/internal/actions"
 	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/ingest"
@@ -108,15 +109,16 @@ func (w *World) igUserID(acct int64) string {
 }
 
 // workRouteJobs works every available route job (T2) with the router's worker
-// and the World's clock, deleting each job afterwards, until none remain. Jobs
-// are listed and deleted through River's client API; production code never
-// touches river_job.
+// and every picker job with the picker worker (the World's clock and fake
+// Meta), deleting each job afterwards, until none remain. Jobs are listed and
+// deleted through River's client API; production code never touches river_job.
 func (w *World) workRouteJobs() {
 	w.T.Helper()
-	worker := router.NewRouteWorker(w.Pool, w.Clock)
+	route := router.NewRouteWorker(w.Pool, w.Clock, w.River)
+	picker := actions.NewPickerWorker(w.Pool, w.Meta, w.Clock)
 	for {
 		res, err := w.River.JobList(w.Ctx, river.NewJobListParams().
-			Kinds("route").States(rivertype.JobStateAvailable).First(100))
+			Kinds("route", "picker").States(rivertype.JobStateAvailable).First(100))
 		if err != nil {
 			w.T.Fatalf("scenario: list route jobs: %v", err)
 		}
@@ -124,18 +126,30 @@ func (w *World) workRouteJobs() {
 			return
 		}
 		for _, row := range res.Jobs {
-			var args ingest.RouteArgs
-			if err := json.Unmarshal(row.EncodedArgs, &args); err != nil {
-				w.T.Fatalf("scenario: route job %d args: %v", row.ID, err)
+			var err error
+			switch row.Kind {
+			case "route":
+				err = work(w.Ctx, route, row)
+			case "picker":
+				err = work(w.Ctx, picker, row)
 			}
-			if err := worker.Work(w.Ctx, &river.Job[ingest.RouteArgs]{JobRow: row, Args: args}); err != nil {
-				w.T.Fatalf("scenario: route job %d: %v", row.ID, err)
+			if err != nil {
+				w.T.Fatalf("scenario: %s job %d: %v", row.Kind, row.ID, err)
 			}
 			if _, err := w.River.JobDelete(w.Ctx, row.ID); err != nil {
-				w.T.Fatalf("scenario: delete route job %d: %v", row.ID, err)
+				w.T.Fatalf("scenario: delete %s job %d: %v", row.Kind, row.ID, err)
 			}
 		}
 	}
+}
+
+// work decodes row's args and calls the worker directly.
+func work[T river.JobArgs](ctx context.Context, worker river.Worker[T], row *rivertype.JobRow) error {
+	var args T
+	if err := json.Unmarshal(row.EncodedArgs, &args); err != nil {
+		return fmt.Errorf("args: %w", err)
+	}
+	return worker.Work(ctx, &river.Job[T]{JobRow: row, Args: args})
 }
 
 func mustJSON(v any) string {

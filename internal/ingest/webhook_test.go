@@ -135,3 +135,32 @@ func TestWebhook_EmptySecretRejects(t *testing.T) {
 		t.Fatalf("stored %d rows, want 0", n)
 	}
 }
+
+func messagingBody(acct, item string) string {
+	return fmt.Sprintf(`{"object":"instagram","entry":[{"id":%q,"time":1700000000,"messaging":[%s]}]}`, acct, item)
+}
+
+// A tap or a DM delivered twice with the same mid is stored once and routed once.
+func TestWebhook_MessageDedupByMid(t *testing.T) {
+	for name, item := range map[string]string{
+		"tap": `{"sender":{"id":"ann"},"recipient":{"id":"creator"},"timestamp":1700000000000,"postback":{"mid":"m-1","payload":"r:1:greeting","title":"Get it"}}`,
+		"dm":  `{"sender":{"id":"ann"},"recipient":{"id":"creator"},"timestamp":1700000000000,"message":{"mid":"m-1","text":"LINK"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := scenario.New(t)
+			w.Account("creator")
+			body := messagingBody("creator", item)
+			for i := 0; i < 2; i++ {
+				if rec := post(w, body, w.Sign(body)); rec.Code != 200 {
+					t.Fatalf("post %d: code = %d", i, rec.Code)
+				}
+			}
+			if n := count(t, w, `SELECT count(*) FROM message_dedup WHERE mid = 'm-1'`); n != 1 {
+				t.Fatalf("message_dedup = %d, want 1", n)
+			}
+			if n := count(t, w, `SELECT count(*) FROM river_job WHERE kind = 'route' AND args->>'source' = 'message'`); n != 1 {
+				t.Fatalf("route jobs = %d, want 1", n)
+			}
+		})
+	}
+}
