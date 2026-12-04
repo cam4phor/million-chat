@@ -16,9 +16,10 @@ import (
 // Pause, Resume and Unpublish (design §4.1 item 15, §8.5; R36, R37). Each
 // runs in two transactions:
 //
-//  1. lock the workflow row FOR UPDATE and set its status (a no-op if it
-//     already has the target status or is in a state the operation does not
-//     leave), then commit;
+//  1. lock the workflow row FOR UPDATE and set its status, then commit (the
+//     set is skipped if the status is already the target; if the workflow is
+//     in neither the state the operation leaves nor the target, the call
+//     stops here);
 //  2. take the workflow FOR SHARE, check the status is still the target (if
 //     not, a newer operation owns the runs and this one stops), then update
 //     the runs with plain FOR UPDATE, waiting for any run lock.
@@ -32,7 +33,9 @@ import (
 // from other row locks is retried (up to 3 times). The clock is not needed:
 // no write here depends on time.
 //
-// A repeat call, or a call on a workflow in another state, changes nothing.
+// A repeat call re-runs step 2, so it finishes the job if a crash came
+// between the two transactions; with no run left to move it changes nothing.
+// A call on a workflow in another state changes nothing.
 
 // Pause sets the workflow paused and moves its Queued runs to Held, keeping
 // created_at and due_at. Dispatched and Calling runs are left: their next
@@ -65,7 +68,7 @@ func Unpublish(ctx context.Context, pool *pgxpool.Pool, _ clock.Clock, workflowI
 // changeWorkflow moves the workflow from status `from` ("" = any other than
 // `to`) to `to` (transaction 1), then runs sweep on its runs (transaction 2).
 func changeWorkflow(ctx context.Context, pool *pgxpool.Pool, id int64, from, to, sweep string) error {
-	var changed bool
+	var proceed bool
 	err := store.InTx(ctx, pool, func(tx pgx.Tx) error {
 		var status string
 		err := tx.QueryRow(ctx, `SELECT status FROM workflows WHERE id = $1 FOR UPDATE`, id).Scan(&status)
@@ -75,16 +78,20 @@ func changeWorkflow(ctx context.Context, pool *pgxpool.Pool, id int64, from, to,
 		if err != nil {
 			return fmt.Errorf("workflow %d: lock: %w", id, err)
 		}
-		if status == to || (from != "" && status != from) {
+		if status == to {
+			proceed = true // already set: step 2 may still have runs to move
+			return nil
+		}
+		if from != "" && status != from {
 			return nil
 		}
 		if _, err := tx.Exec(ctx, `UPDATE workflows SET status = $2 WHERE id = $1`, id, to); err != nil {
 			return fmt.Errorf("workflow %d: set %s: %w", id, to, err)
 		}
-		changed = true
+		proceed = true
 		return nil
 	})
-	if err != nil || !changed {
+	if err != nil || !proceed {
 		return err
 	}
 	for attempt := 1; ; attempt++ {

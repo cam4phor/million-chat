@@ -152,3 +152,35 @@ func TestUnpublish_WaitsForLockedWaitingRun(t *testing.T) {
 		t.Fatalf("run = %+v, want Expired by unpublish", got)
 	}
 }
+
+// A crash after transaction 1 committed leaves the workflow at the target
+// status with its runs not moved; a repeated call finishes the job (R37).
+func TestWorkflowOps_RepeatFinishesAfterCrash(t *testing.T) {
+	ctx := context.Background()
+	steps := `[{"kind":"greeting","config":{}},{"kind":"link","config":{}}]`
+	cases := []struct {
+		name, from, to, runState, want string
+		op                             func(*fixture) error
+	}{
+		{"pause", "active", "paused", "Queued", "Held", func(f *fixture) error { return engine.Pause(ctx, f.pool, f.clk, f.run.WorkflowID) }},
+		{"resume", "paused", "active", "Held", "Queued", func(f *fixture) error { return engine.Resume(ctx, f.pool, f.clk, f.run.WorkflowID) }},
+		{"unpublish", "active", "unpublished", "Queued", "Expired", func(f *fixture) error { return engine.Unpublish(ctx, f.pool, f.clk, f.run.WorkflowID) }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, c.from, nil, steps)
+			if _, err := f.pool.Exec(ctx, `UPDATE runs SET state = $2 WHERE id = $1`, f.run.ID, c.runState); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.pool.Exec(ctx, `UPDATE workflows SET status = $2 WHERE id = $1`, f.run.WorkflowID, c.to); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.op(f); err != nil {
+				t.Fatal(err)
+			}
+			if _, state, _, _, _ := f.stored(t); state != c.want {
+				t.Fatalf("state = %s, want %s", state, c.want)
+			}
+		})
+	}
+}
