@@ -7,7 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -34,6 +34,13 @@ type Config struct {
 	Now func() time.Time
 	// CallTimeout bounds each call. Zero means engine.MetaCallDeadline.
 	CallTimeout time.Duration
+}
+
+// LogValue keeps AppSecret out of any log line that carries the Config.
+func (c Config) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("GraphBase", c.GraphBase), slog.String("Version", c.Version),
+		slog.String("AppID", c.AppID), slog.String("AppSecret", "[redacted]"),
+		slog.String("OAuthURL", c.OAuthURL), slog.String("TokenURL", c.TokenURL))
 }
 
 // TokenSource returns the account's ig_user_id and plaintext access token.
@@ -197,7 +204,7 @@ func messageID(kind string, raw []byte) string {
 			return b.ID
 		}
 	}
-	log.Printf("graph: %s succeeded with no message id in the response", kind)
+	slog.Warn("graph: call succeeded with no message id in the response", "kind", kind)
 	return ""
 }
 

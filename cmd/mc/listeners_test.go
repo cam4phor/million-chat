@@ -58,7 +58,7 @@ func TestRunWith_TwoListeners(t *testing.T) {
 	}{
 		{pub, "/healthz", 200}, {adm, "/healthz", 200},
 		{pub, "/api/accounts", 404}, {pub, "/login", 404},
-		{adm, "/api/accounts", 401}, {adm, "/login", 200}, {adm, "/webhook", 303},
+		{pub, "/metrics", 404}, {adm, "/metrics", 200}, {adm, "/api/accounts", 401}, {adm, "/login", 200}, {adm, "/webhook", 303},
 	} {
 		if got := get(c.ln, c.path); got != c.want {
 			t.Errorf("%s %s = %d, want %d", c.ln.Addr(), c.path, got, c.want)

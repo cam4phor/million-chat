@@ -79,7 +79,7 @@ func (w *RouteWorker) routeComment(ctx context.Context, tx pgx.Tx, a ingest.Rout
 		return fmt.Errorf("route: comment %s: %w", a.CommentID, err)
 	}
 	if routed != nil {
-		slog.Info("route: comment already routed", "comment", a.CommentID, "outcome", *routed)
+		slog.Info("route: comment already routed", "comment_id", a.CommentID, "outcome", *routed)
 		return nil
 	}
 	setOutcome := func(outcome string) error { return w.setOutcome(ctx, tx, a.CommentID, outcome) }

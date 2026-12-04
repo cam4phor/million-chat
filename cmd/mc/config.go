@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 
 	"github.com/million-chat/mc/internal/secret"
@@ -28,6 +29,18 @@ type config struct {
 	GraphVersion string // MC_GRAPH_VERSION, default v27.0
 	IGOAuthURL   string // MC_IG_OAUTH_URL, default https://www.instagram.com/oauth/authorize
 	IGTokenURL   string // MC_IG_TOKEN_URL, default https://api.instagram.com/oauth/access_token
+}
+
+// LogValue logs the non-secret settings; the database URL (it holds a
+// password), app secret, verify token and token key are redacted.
+func (c config) LogValue() slog.Value {
+	const r = "[redacted]"
+	return slog.GroupValue(slog.String("DatabaseURL", r), slog.String("AppSecret", r), slog.String("VerifyToken", r),
+		slog.String("TokenKey", r), slog.Int("StepWorkers", c.StepWorkers), slog.String("Addr", c.Addr),
+		slog.String("AdminAddr", c.AdminAddr), slog.String("AdminURL", c.AdminURL), slog.String("PublicURL", c.PublicURL),
+		slog.Int("DBMaxConns", c.DBMaxConns), slog.String("LimitsFile", c.LimitsFile), slog.String("AppID", c.AppID),
+		slog.String("GraphBase", c.GraphBase), slog.String("GraphVersion", c.GraphVersion),
+		slog.String("IGOAuthURL", c.IGOAuthURL), slog.String("IGTokenURL", c.IGTokenURL))
 }
 
 // loadConfig reads the settings through getenv. An error names the variable,

@@ -86,7 +86,7 @@ func Advance(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, ev E
 	}
 
 	// Row 5: anything else.
-	slog.Info("advance: no change", "run", r.ID, "event", ev.Kind, "event_step", ev.Step,
+	slog.Info("advance: no change", "run_id", r.ID, "event", ev.Kind, "event_step", ev.Step,
 		"state", r.State, "step", r.Step, "expired_by", r.ExpiredBy)
 	return false, nil
 }

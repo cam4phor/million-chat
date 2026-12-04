@@ -4,10 +4,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/million-chat/mc/internal/observe"
 	"github.com/million-chat/mc/internal/store"
 )
 
@@ -28,6 +30,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "mc run:", err)
 			os.Exit(1)
 		}
+		slog.SetDefault(observe.NewLogger(os.Stderr))
 		ctx, stop := signalContext()
 		defer stop()
 		if err := run(ctx, cfg); err != nil {

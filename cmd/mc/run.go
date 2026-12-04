@@ -27,11 +27,15 @@ import (
 	"github.com/million-chat/mc/internal/meta"
 	"github.com/million-chat/mc/internal/meta/graph"
 	"github.com/million-chat/mc/internal/model"
+	"github.com/million-chat/mc/internal/observe"
 	"github.com/million-chat/mc/internal/router"
 	"github.com/million-chat/mc/internal/secret"
 	"github.com/million-chat/mc/internal/store"
 	"github.com/million-chat/mc/internal/web"
 )
+
+// gaugeInterval is how often the state gauges are refreshed.
+const gaugeInterval = 30 * time.Second
 
 // riverJobRetention is how long River keeps a finished job (design §4.2).
 const riverJobRetention = 24 * time.Hour
@@ -63,11 +67,16 @@ func queueConfig(cfg config) map[string]river.QueueConfig {
 // wire builds the River client with its workers and queues. The route
 // worker needs the client, so it is registered after it. The Workers value
 // is returned so a test can check what is registered.
-func wire(pool *pgxpool.Pool, cfg config, clk clock.Clock, m meta.Meta, acc meta.Accounts, box *secret.Box, ret limits.Retention) (*river.Client[pgx.Tx], *river.Workers, error) {
-	deps := &periodicDeps{pool: pool, clk: clk, meta: m, accounts: acc, box: box, retention: ret, stepWorkers: cfg.StepWorkers}
+func wire(pool *pgxpool.Pool, cfg config, clk clock.Clock, m meta.Meta, acc meta.Accounts, box *secret.Box, ret limits.Retention, mx ...*observe.Metrics) (*river.Client[pgx.Tx], *river.Workers, error) {
+	var metrics *observe.Metrics // optional: the variadic keeps existing callers unchanged
+	if len(mx) > 0 {
+		metrics = mx[0]
+	}
+	deps := &periodicDeps{pool: pool, clk: clk, meta: m, accounts: acc, box: box, retention: ret, stepWorkers: cfg.StepWorkers, metrics: metrics}
 
 	workers := river.NewWorkers()
-	engine.AddStepWorkers(workers, pool, clk, func(s model.Step) engine.Action { return actions.New(m).ForStep(s) })
+	engine.AddStepWorkers(workers, pool, clk, func(s model.Step) engine.Action { return actions.New(m).ForStep(s) },
+		engine.WithObserver(metrics))
 	river.AddWorker(workers, actions.NewPickerWorker(pool, m, clk))
 	river.AddWorker(workers, dispatcherWorker{d: deps})
 	river.AddWorker(workers, sweeperWorker{d: deps})
@@ -158,18 +167,19 @@ func runWith(ctx context.Context, cfg config, publicLn, adminLn net.Listener, op
 	if err != nil {
 		return fmt.Errorf("token key: %w", err)
 	}
+	metrics := observe.New()
 	gc := graph.New(graph.Config{
 		GraphBase: cfg.GraphBase, Version: cfg.GraphVersion,
 		AppID: cfg.AppID, AppSecret: cfg.AppSecret, OAuthURL: cfg.IGOAuthURL, TokenURL: cfg.IGTokenURL,
 		Now: clk.Now,
-	}, dbTokens{pool: pool, box: box, clk: clk}, graph.NopObserver{}) // Task 14 swaps in the metrics observer
-	riv, _, err := wire(pool, cfg, clk, gc, gc, box, lim.Retention)
+	}, dbTokens{pool: pool, box: box, clk: clk}, metrics) // a nil-safe *observe.Metrics
+	riv, _, err := wire(pool, cfg, clk, gc, gc, box, lim.Retention, metrics)
 	if err != nil {
 		return err
 	}
 
 	var draining atomic.Bool
-	deps := web.Deps{Pool: pool, Clock: clk, River: riv, Meta: gc, Accounts: gc, Box: box, Cfg: webConfig(cfg), Draining: &draining}
+	deps := web.Deps{Pool: pool, Clock: clk, River: riv, Meta: gc, Accounts: gc, Box: box, Cfg: webConfig(cfg), Draining: &draining, Metrics: metrics}
 	servers := []*http.Server{
 		{Handler: web.PublicHandler(deps), ReadHeaderTimeout: 10 * time.Second},
 		{Handler: web.AdminHandler(deps), ReadHeaderTimeout: 10 * time.Second},
@@ -179,6 +189,11 @@ func runWith(ctx context.Context, cfg config, publicLn, adminLn net.Listener, op
 	if err := startRiver(ctx, riv); err != nil {
 		return fmt.Errorf("start river: %w", err)
 	}
+	// State gauges come from Postgres every 30 s, one short query at a time.
+	gaugeCtx, stopGauges := context.WithCancel(context.WithoutCancel(ctx))
+	gaugesDone := make(chan struct{})
+	go func() { defer close(gaugesDone); metrics.RunGauges(gaugeCtx, pool, clk.Now, gaugeInterval) }()
+	defer func() { stopGauges(); <-gaugesDone }()
 	serveErr := make(chan error, len(servers))
 	for i, srv := range servers {
 		go func() { serveErr <- srv.Serve(listeners[i]) }()

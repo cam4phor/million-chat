@@ -31,7 +31,23 @@ const maxBody = 8 << 20
 type Config struct {
 	AppSecret   []byte
 	VerifyToken string
+	// Observer sees every POST and every dead letter; nil means none.
+	Observer Observer
 }
+
+// Observer is what the handler reports to metrics.
+type Observer interface {
+	WebhookRequest(code int, d time.Duration)
+	DeadLetter()
+}
+
+// statusWriter remembers the status code written.
+type statusWriter struct {
+	http.ResponseWriter
+	code int
+}
+
+func (s *statusWriter) WriteHeader(c int) { s.code = c; s.ResponseWriter.WriteHeader(c) }
 
 // RouteArgs is the route job (T2). Source is "comment" or "message" (the
 // brief calls it Kind, but Go will not allow a field and the River Kind()
@@ -137,6 +153,12 @@ type messagingItem struct {
 }
 
 func (h *handler) receive(w http.ResponseWriter, r *http.Request) {
+	if h.cfg.Observer != nil {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
+		w = sw
+		defer func() { h.cfg.Observer.WebhookRequest(sw.code, time.Since(start)) }()
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
 		http.Error(w, "bad body", http.StatusBadRequest)
@@ -157,7 +179,7 @@ func (h *handler) receive(w http.ResponseWriter, r *http.Request) {
 
 	var p payload
 	if err := json.Unmarshal(body, &p); err != nil {
-		if err := deadLetter(ctx, tx, body, err, now); err != nil {
+		if err := h.deadLetter(ctx, tx, body, err, now); err != nil {
 			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -165,7 +187,7 @@ func (h *handler) receive(w http.ResponseWriter, r *http.Request) {
 	for _, raw := range p.Entry {
 		if err := h.entrySavepoint(ctx, tx, raw, now); err != nil {
 			// The savepoint is rolled back; record the entry and go on.
-			if dlErr := deadLetter(ctx, tx, raw, err, now); dlErr != nil {
+			if dlErr := h.deadLetter(ctx, tx, raw, err, now); dlErr != nil {
 				slog.Error("ingest: dead letter failed", "err", dlErr)
 				http.Error(w, "database unavailable", http.StatusServiceUnavailable)
 				return
@@ -178,6 +200,16 @@ func (h *handler) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+func (h *handler) deadLetter(ctx context.Context, tx pgx.Tx, raw []byte, cause error, now time.Time) error {
+	if err := deadLetter(ctx, tx, raw, cause, now); err != nil {
+		return err
+	}
+	if h.cfg.Observer != nil {
+		h.cfg.Observer.DeadLetter()
+	}
+	return nil
 }
 
 func deadLetter(ctx context.Context, tx pgx.Tx, raw []byte, cause error, now time.Time) error {

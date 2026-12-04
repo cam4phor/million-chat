@@ -13,6 +13,7 @@ import (
 	"github.com/million-chat/mc/internal/dispatch"
 	"github.com/million-chat/mc/internal/limits"
 	"github.com/million-chat/mc/internal/meta"
+	"github.com/million-chat/mc/internal/observe"
 	"github.com/million-chat/mc/internal/retention"
 	"github.com/million-chat/mc/internal/secret"
 )
@@ -67,6 +68,7 @@ type periodicDeps struct {
 	box         *secret.Box
 	retention   limits.Retention
 	stepWorkers int
+	metrics     *observe.Metrics // optional
 	riv         func() *river.Client[pgx.Tx]
 }
 
@@ -98,7 +100,7 @@ type subscriptionWorker struct {
 }
 
 func (w subscriptionWorker) Work(ctx context.Context, _ *river.Job[subscriptionArgs]) error {
-	return dispatch.CheckSubscriptions(ctx, w.d.pool, w.d.clk, w.d.meta, w.d.riv())
+	return dispatch.CheckSubscriptions(ctx, w.d.pool, w.d.clk, resubscribeCounter{Meta: w.d.meta, m: w.d.metrics}, w.d.riv())
 }
 
 func (subscriptionWorker) Timeout(*river.Job[subscriptionArgs]) time.Duration {
@@ -157,4 +159,20 @@ func periodicOpts(queue string) river.InsertOpts {
 		ByState: []rivertype.JobState{rivertype.JobStatePending, rivertype.JobStateAvailable, rivertype.JobStateRunning,
 			rivertype.JobStateScheduled, rivertype.JobStateRetryable},
 	}}
+}
+
+// resubscribeCounter counts Subscribe calls that succeed. Only the hourly
+// subscription check uses it, and it calls Subscribe only when Meta reports
+// the app dropped, so each count is a resubscribe.
+type resubscribeCounter struct {
+	meta.Meta
+	m *observe.Metrics
+}
+
+func (r resubscribeCounter) Subscribe(ctx context.Context, acct int64) error {
+	err := r.Meta.Subscribe(ctx, acct)
+	if err == nil {
+		r.m.Resubscribed()
+	}
+	return err
 }

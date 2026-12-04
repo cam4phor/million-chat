@@ -22,6 +22,7 @@ import (
 	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/ingest"
 	"github.com/million-chat/mc/internal/meta"
+	"github.com/million-chat/mc/internal/observe"
 	"github.com/million-chat/mc/internal/secret"
 )
 
@@ -45,6 +46,8 @@ type Deps struct {
 	// Draining turns both listeners' /healthz to 503 during shutdown; nil
 	// means never draining.
 	Draining *atomic.Bool
+	// Metrics is optional: nil serves no /metrics and records nothing.
+	Metrics *observe.Metrics
 }
 
 //go:embed templates/*.html
@@ -65,7 +68,11 @@ type server struct {
 func PublicHandler(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", Healthz(d.Pool, d.Draining))
-	mux.Handle("/webhook", ingest.NewHandler(ingest.Config{AppSecret: []byte(d.Cfg.AppSecret), VerifyToken: d.Cfg.VerifyToken}, d.Pool, d.Clock, d.River))
+	icfg := ingest.Config{AppSecret: []byte(d.Cfg.AppSecret), VerifyToken: d.Cfg.VerifyToken}
+	if d.Metrics != nil {
+		icfg.Observer = d.Metrics
+	}
+	mux.Handle("/webhook", ingest.NewHandler(icfg, d.Pool, d.Clock, d.River))
 	registerMeta(mux, NewService(d), d)
 	return mux
 }
@@ -78,7 +85,11 @@ func AdminHandler(d Deps) http.Handler {
 	mux.Handle("GET /healthz", Healthz(d.Pool, d.Draining))
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
-	// GET /metrics (Task 14) is registered here.
+	// Prometheus scrapes this from localhost or the compose network: no
+	// session. The public listener never serves it.
+	if d.Metrics != nil {
+		mux.Handle("GET /metrics", d.Metrics.Handler())
+	}
 
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /auth/login", s.login)

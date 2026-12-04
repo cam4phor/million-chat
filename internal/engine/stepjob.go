@@ -99,10 +99,30 @@ type StepWorker[T StepJob] struct {
 	pool    *pgxpool.Pool
 	clk     clock.Clock
 	actions Actions
+	obs     StepObserver
 }
 
-func NewStepWorker[T StepJob](pool *pgxpool.Pool, clk clock.Clock, actions Actions) *StepWorker[T] {
-	return &StepWorker[T]{pool: pool, clk: clk, actions: actions}
+// StepObserver sees each outcome that T4b applied (a late result that was
+// ignored is not reported). It is a small interface so engine does not import
+// the metrics package.
+type StepObserver interface {
+	StepOutcome(step, outcome string)
+}
+
+// StepOption configures the step workers.
+type StepOption func(*workerOpts)
+
+type workerOpts struct{ obs StepObserver }
+
+// WithObserver reports applied outcomes to obs.
+func WithObserver(obs StepObserver) StepOption { return func(o *workerOpts) { o.obs = obs } }
+
+func NewStepWorker[T StepJob](pool *pgxpool.Pool, clk clock.Clock, actions Actions, opts ...StepOption) *StepWorker[T] {
+	var o workerOpts
+	for _, f := range opts {
+		f(&o)
+	}
+	return &StepWorker[T]{pool: pool, clk: clk, actions: actions, obs: o.obs}
 }
 
 func (w *StepWorker[T]) Work(ctx context.Context, job *river.Job[T]) error {
@@ -117,17 +137,21 @@ func (w *StepWorker[T]) Work(ctx context.Context, job *river.Job[T]) error {
 	// must not lose its result, so T4b gets its own bounded context.
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), FinishTimeout)
 	defer cancel()
-	return Finish(finishCtx, w.pool, w.clk, c, o)
+	applied, err := finish(finishCtx, w.pool, w.clk, c, o)
+	if applied && w.obs != nil {
+		w.obs.StepOutcome(string(c.Run.Step), o.Kind)
+	}
+	return err
 }
 
 // AddStepWorkers registers the step worker for every step kind.
-func AddStepWorkers(workers *river.Workers, pool *pgxpool.Pool, clk clock.Clock, actions Actions) {
-	river.AddWorker(workers, NewStepWorker[PublicReplyArgs](pool, clk, actions))
-	river.AddWorker(workers, NewStepWorker[GreetingArgs](pool, clk, actions))
-	river.AddWorker(workers, NewStepWorker[DeliveryCheckArgs](pool, clk, actions))
-	river.AddWorker(workers, NewStepWorker[FollowCheckArgs](pool, clk, actions))
-	river.AddWorker(workers, NewStepWorker[FollowAskArgs](pool, clk, actions))
-	river.AddWorker(workers, NewStepWorker[LinkArgs](pool, clk, actions))
+func AddStepWorkers(workers *river.Workers, pool *pgxpool.Pool, clk clock.Clock, actions Actions, opts ...StepOption) {
+	river.AddWorker(workers, NewStepWorker[PublicReplyArgs](pool, clk, actions, opts...))
+	river.AddWorker(workers, NewStepWorker[GreetingArgs](pool, clk, actions, opts...))
+	river.AddWorker(workers, NewStepWorker[DeliveryCheckArgs](pool, clk, actions, opts...))
+	river.AddWorker(workers, NewStepWorker[FollowCheckArgs](pool, clk, actions, opts...))
+	river.AddWorker(workers, NewStepWorker[FollowAskArgs](pool, clk, actions, opts...))
+	river.AddWorker(workers, NewStepWorker[LinkArgs](pool, clk, actions, opts...))
 }
 
 // Begin is T4a (design §8.1). With the run locked it proceeds only if the run
@@ -144,14 +168,14 @@ func Begin(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, args StepAr
 		now := clk.Now()
 		r, err := LockRun(ctx, tx, `id = $1`, args.RunID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			slog.Info("step: run gone", "run", args.RunID)
+			slog.Info("step: run gone", "run_id", args.RunID)
 			return nil
 		}
 		if err != nil {
 			return err
 		}
 		if r.State != model.StateDispatched || r.Attempt != args.Attempt {
-			slog.Info("step: run moved on", "run", r.ID, "state", r.State, "attempt", r.Attempt, "job_attempt", args.Attempt)
+			slog.Info("step: run moved on", "run_id", r.ID, "comment_id", commentID(r), "state", r.State, "attempt", r.Attempt, "job_attempt", args.Attempt)
 			return nil
 		}
 
@@ -211,11 +235,18 @@ func Begin(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, args StepAr
 // attempt, write the ledger and apply the outcome. Otherwise a tap or the
 // sweeper has already moved the run, and nothing changes.
 func Finish(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, c *Call, o model.Outcome) error {
-	return store.InTx(ctx, pool, func(tx pgx.Tx) error {
+	_, err := finish(ctx, pool, clk, c, o)
+	return err
+}
+
+// finish is Finish; applied is false when the result was late and ignored.
+func finish(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, c *Call, o model.Outcome) (applied bool, err error) {
+	err = store.InTx(ctx, pool, func(tx pgx.Tx) error {
+		applied = false
 		r, err := LockRun(ctx, tx, `id = $1 AND state = 'Calling' AND attempt = $2 AND step = $3`,
 			c.Run.ID, c.Run.Attempt, c.Run.Step)
 		if errors.Is(err, pgx.ErrNoRows) {
-			slog.Info("step: late result ignored", "run", c.Run.ID, "attempt", c.Run.Attempt, "outcome", o.Kind)
+			slog.Info("step: late result ignored", "run_id", c.Run.ID, "comment_id", commentID(c.Run), "attempt", c.Run.Attempt, "outcome", o.Kind)
 			return nil
 		}
 		if err != nil {
@@ -225,8 +256,10 @@ func Finish(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, c *Call, o
 		if err := Apply(ctx, tx, clk, r, o); err != nil {
 			return err
 		}
+		applied = true
 		return expireIfUnpublished(ctx, tx, r)
 	})
+	return applied && err == nil, err
 }
 
 // expireIfUnpublished ends a run that Apply left alive when its workflow was
@@ -330,4 +363,12 @@ func LockRun(ctx context.Context, tx pgx.Tx, where string, args ...any) (*model.
 		return nil, err
 	}
 	return &r, nil
+}
+
+// commentID is the run's comment id for logs; empty for a run without one.
+func commentID(r *model.Run) string {
+	if r.CommentID == nil {
+		return ""
+	}
+	return *r.CommentID
 }
