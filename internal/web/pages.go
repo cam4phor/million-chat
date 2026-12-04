@@ -252,6 +252,8 @@ type slotView struct {
 	N                                          int
 	Kind                                       string
 	Text, ButtonTitle, AskText, DoneTitle, URL string
+	Retries                                    int // sends again when the result is unknown
+	MaxAsks                                    int // follow gate: times to ask, at least 1
 }
 
 // stepConfig is the union of every step kind's config fields.
@@ -261,34 +263,43 @@ type stepConfig struct {
 	AskText     string `json:"ask_text"`
 	DoneTitle   string `json:"done_title"`
 	URL         string `json:"url"`
+	Retries     int    `json:"retries"`
+	MaxAsks     int    `json:"max_asks"`
 }
 
 func slotsFrom(steps []model.StepSpec) []slotView {
 	slots := make([]slotView, editorSlots)
 	for i := range slots {
-		slots[i].N = i + 1
+		slots[i].N, slots[i].MaxAsks = i+1, 1
 		if i >= len(steps) {
 			continue
 		}
 		var c stepConfig
 		_ = json.Unmarshal(steps[i].Config, &c)
-		slots[i] = slotView{N: i + 1, Kind: steps[i].Kind, Text: c.Text, ButtonTitle: c.ButtonTitle, AskText: c.AskText, DoneTitle: c.DoneTitle, URL: c.URL}
+		slots[i] = slotView{N: i + 1, Kind: steps[i].Kind, Text: c.Text, ButtonTitle: c.ButtonTitle, AskText: c.AskText, DoneTitle: c.DoneTitle, URL: c.URL,
+			Retries: c.Retries, MaxAsks: max(1, c.MaxAsks)}
 	}
 	return slots
 }
 
 // configFor keeps only the fields the kind uses.
 func configFor(sl slotView) json.RawMessage {
-	var v any
+	var v map[string]any
 	switch sl.Kind {
 	case "public_reply":
-		v = map[string]string{"text": sl.Text}
+		v = map[string]any{"text": sl.Text}
 	case "greeting":
-		v = map[string]string{"text": sl.Text, "button_title": sl.ButtonTitle}
+		v = map[string]any{"text": sl.Text, "button_title": sl.ButtonTitle}
 	case "follow_gate":
-		v = map[string]string{"ask_text": sl.AskText, "done_title": sl.DoneTitle}
+		v = map[string]any{"ask_text": sl.AskText, "done_title": sl.DoneTitle}
+		if sl.MaxAsks != 1 {
+			v["max_asks"] = sl.MaxAsks
+		}
 	default:
-		v = map[string]string{"text": sl.Text, "url": sl.URL}
+		v = map[string]any{"text": sl.Text, "url": sl.URL}
+	}
+	if sl.Retries != 0 {
+		v["retries"] = sl.Retries
 	}
 	b, _ := json.Marshal(v)
 	return b
@@ -355,7 +366,8 @@ func parseEditor(r *http.Request) (DraftUpdate, string, []slotView) {
 		p := "step" + strconv.Itoa(i+1) + "_"
 		slots[i] = slotView{N: i + 1, Kind: r.PostFormValue(p + "kind"), Text: r.PostFormValue(p + "text"),
 			ButtonTitle: r.PostFormValue(p + "button_title"), AskText: r.PostFormValue(p + "ask_text"),
-			DoneTitle: r.PostFormValue(p + "done_title"), URL: r.PostFormValue(p + "url")}
+			DoneTitle: r.PostFormValue(p + "done_title"), URL: r.PostFormValue(p + "url"),
+			Retries: formInt(r, p+"retries", 0), MaxAsks: formInt(r, p+"max_asks", 1)}
 		if slots[i].Kind != "" {
 			u.DraftSteps = append(u.DraftSteps, model.StepSpec{Kind: slots[i].Kind, Config: configFor(slots[i])})
 		}
@@ -499,4 +511,13 @@ func (s *server) changeAndReview(op func(*Service, *http.Request, int64, int64) 
 			s.failure(w, sess, "workflow change", err)
 		}
 	})
+}
+
+// formInt reads a whole number field; blank or unreadable is def.
+func formInt(r *http.Request, name string, def int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue(name)))
+	if err != nil {
+		return def
+	}
+	return n
 }

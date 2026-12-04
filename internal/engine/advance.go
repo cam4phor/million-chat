@@ -176,7 +176,10 @@ func newAttempt(ctx context.Context, tx pgx.Tx, r *model.Run, createdAt *time.Ti
 
 // enqueueNext enqueues the step after cur, or marks the run Done.
 func enqueueNext(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, cur model.Step) error {
-	next, ok := NextStep(r.Steps, cur, nil)
+	next, ok, err := nextFor(ctx, tx, r, cur, nil)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return markDone(ctx, tx, r)
 	}

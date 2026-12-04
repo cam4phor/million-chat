@@ -22,6 +22,19 @@ import (
 func Apply(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, o model.Outcome) error {
 	now := clk.Now()
 	rec := func(state string) error { return record(ctx, tx, r, r.Step, state, o, now) }
+	if o.Kind == "Uncertain" {
+		// The step's own retry setting: send again although Meta does not
+		// refuse duplicates (the person may get the message twice).
+		if want := OptionsFor(r.Steps, r.Step).Retries; want > 0 {
+			n, err := stepRetries(ctx, tx, r)
+			if err != nil {
+				return err
+			}
+			if n < want {
+				o.Kind = "Retry"
+			}
+		}
+	}
 	if o.Kind == "Retry" {
 		n, err := stepRetries(ctx, tx, r)
 		if err != nil {
@@ -67,7 +80,13 @@ func Apply(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, o mode
 		if err := rec("skipped"); err != nil {
 			return err
 		}
-		return enterNext(ctx, tx, clk, r, nil)
+		// A skipped step moves past itself; a skipped follow ask does not
+		// start another check.
+		next, ok := NextStep(r.Steps, r.Step, nil)
+		if !ok {
+			return markDone(ctx, tx, r)
+		}
+		return Enqueue(ctx, tx, clk, r, next)
 
 	case "Throttle":
 		if err := rec("failed"); err != nil {
@@ -305,7 +324,10 @@ func greetingSent(ctx context.Context, tx pgx.Tx, r *model.Run, now time.Time) e
 // enterNext enqueues the step after r's (followed decides after the follow
 // check), or marks the run Done.
 func enterNext(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, followed *bool) error {
-	next, ok := NextStep(r.Steps, r.Step, followed)
+	next, ok, err := nextFor(ctx, tx, r, r.Step, followed)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return markDone(ctx, tx, r)
 	}

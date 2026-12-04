@@ -1,12 +1,14 @@
 package web
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/million-chat/mc/internal/actions"
+	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/model"
 )
 
@@ -63,6 +65,18 @@ func validateDraft(steps []model.StepSpec, keywords []string, dmKeyword string) 
 		}
 		if err := act.Validate(s.Config); err != nil {
 			add(s.Kind, err.Error())
+		}
+		var o struct {
+			Retries *int `json:"retries"`
+			MaxAsks *int `json:"max_asks"`
+		}
+		if json.Unmarshal(s.Config, &o) == nil {
+			if o.Retries != nil && (*o.Retries < 0 || *o.Retries > engine.MaxStepRetries) {
+				add(s.Kind, fmt.Sprintf("retries is 0 to %d", engine.MaxStepRetries))
+			}
+			if o.MaxAsks != nil && s.Kind == "follow_gate" && (*o.MaxAsks < 1 || *o.MaxAsks > engine.MaxFollowAsks) {
+				add(s.Kind, fmt.Sprintf("times to ask is 1 to %d", engine.MaxFollowAsks))
+			}
 		}
 	}
 

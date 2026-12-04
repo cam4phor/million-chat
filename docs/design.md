@@ -103,7 +103,7 @@ Consequence: **delivery speed is set per Instagram account by Meta, not by our h
 2. **Reel picker in the builder.** A thumbnail grid of the account's reels with date, caption excerpt and media-id suffix. One workflow per reel.
 3. **Workflow.** Trigger: a comment on *this* reel, with keywords (whole word, case-insensitive) or any comment. Then actions 1–3. Optional **DM keyword** (for example "LINK"). Several reels of one account may share a DM keyword.
 4. **Delivery.** The greeting carries a button. A tap opens the window (observed in the prototype, §12.1), and the follow gate and the link come after the tap.
-5. **Follow gate** (optional). One action with two messages: if the commenter follows → send the link. If not, or if the follow-check rate has no free slot within 5 s (§8.4) → send a follow ask with a "Done" button; on that tap, send the link whatever the answer.
+5. **Follow gate** (optional). One action with two messages: if the commenter follows → send the link. If not, or if the follow-check rate has no free slot within 5 s (§8.4) → send a follow ask with a "Done" button; on that tap, send the link whatever the answer. The gate can ask up to 5 times (`max_asks`, default 1): after each Done tap but the last it checks again and asks again if they still do not follow; after the last ask the link goes anyway.
 6. **Draft and live.** A workflow holds `draft_steps` and `live_steps`. Publishing copies the draft to live. Each run copies the live steps when it is created; queued runs and Replay use the run's own copy, so a fixed link reaches only new runs.
 7. **Repeat commenters.** One run per commenter per workflow while runs are kept (14 days). A further comment is treated as "they did not get it" where that is likely (§8.1, T2): if the greeting is still in line, it moves to the new comment (fresh deadline, place kept); if the greeting was sent at least 1 h ago and not tapped, it is sent once more as a private reply to the new comment; if the earlier run failed or expired before the link, the run restarts. Otherwise the comment is shown in the ledger as "repeat". A greeting is re-sent at most once per run, by this rule or by the delivery check (§8.4).
 8. **Testing.** The creator tests on their own reels from a second Instagram account (the account's own comments are ignored). The Test run screen is the ledger filtered to that commenter. A "reset test commenter" button deletes that commenter's run, unless a Meta call for it is in progress.
@@ -288,7 +288,7 @@ Every move to a step goes through one function, `enqueue(run)`. It picks the ste
 
 #### Outcomes
 
-Step jobs run with River `MaxAttempts = 1`; the Outcome decides every retry. **Retry only where Meta refuses duplicates:** private replies, and read calls, which send nothing.
+Step jobs run with River `MaxAttempts = 1`; the Outcome decides every retry. **Retry only where Meta refuses duplicates:** private replies, and read calls, which send nothing. Exception: each step may set `retries` (0–5, default 0). A step that ends Uncertain is then sent again that many times, with the normal backoff; the person may get the message twice.
 
 | Outcome (applied in T4b) | Effect on the run |
 |---|---|
