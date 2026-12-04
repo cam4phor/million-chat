@@ -460,3 +460,70 @@ func TestRamp(t *testing.T) {
 		}
 	})
 }
+
+// TestSweep_ExpiredGreetingLeavesTheDispatcher: a Queued greeting past its
+// deadline is counted by the dispatcher (it takes a share of the step workers)
+// until Sweep expires it; then it is not.
+func TestSweep_ExpiredGreetingLeavesTheDispatcher(t *testing.T) {
+	setupTwo := func(t *testing.T) (w *scenario.World, a, b int64) {
+		w, a, wfA := setup(t)
+		b = w.Account("other")
+		wfB, _ := w.Reel(b, scenario.ReelOpts{})
+		queue(t, w, a, wfA, "old", 1, func(int) time.Time { return w.Clock.Now().Add(-7 * 24 * time.Hour) })
+		queueLinks(t, w, b, wfB, 300)
+		w.Clock.Advance(time.Second) // next_slot = now − 1 s
+		return w, a, b
+	}
+	t.Run("before the sweep it takes half the workers", func(t *testing.T) {
+		w, _, b := setupTwo(t)
+		if err := dispatch.Tick(w.Ctx, w.Pool, w.Clock, w.River, 50); err != nil {
+			t.Fatal(err)
+		}
+		if got := dispatched(t, w, b); len(got) != 25 {
+			t.Fatalf("dispatched %d, want 25 (shared with the stale greeting's account)", len(got))
+		}
+	})
+	t.Run("after the sweep it is Expired and not counted", func(t *testing.T) {
+		w, a, b := setupTwo(t)
+		if err := dispatch.Sweep(w.Ctx, w.Pool, w.Clock); err != nil {
+			t.Fatal(err)
+		}
+		var state, by string
+		if err := w.Pool.QueryRow(w.Ctx, `SELECT state, expired_by FROM runs WHERE ig_account_id = $1`, a).Scan(&state, &by); err != nil {
+			t.Fatal(err)
+		}
+		if state != "Expired" || by != "deadline" {
+			t.Fatalf("stale greeting: %s/%s, want Expired/deadline", state, by)
+		}
+		if err := dispatch.Tick(w.Ctx, w.Pool, w.Clock, w.River, 50); err != nil {
+			t.Fatal(err)
+		}
+		if got := dispatched(t, w, b); len(got) != 50 {
+			t.Fatalf("dispatched %d, want 50 (whole share)", len(got))
+		}
+	})
+}
+
+// TestSweep_HoldsTheLock: a sweep does nothing while another session holds
+// the sweeper lock.
+func TestSweep_HoldsTheLock(t *testing.T) {
+	w, acct, wf := setup(t)
+	ids := queue(t, w, acct, wf, "old", 1, func(int) time.Time { return w.Clock.Now().Add(-7 * 24 * time.Hour) })
+	inTx(t, w, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(w.Ctx, `SELECT pg_advisory_xact_lock(hashtext('sweeper'))`); err != nil {
+			return err
+		}
+		// Sweep runs on other connections of the pool.
+		if err := dispatch.Sweep(w.Ctx, w.Pool, w.Clock); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	})
+	var state string
+	if err := w.Pool.QueryRow(w.Ctx, `SELECT state FROM runs WHERE id = $1`, ids[0]).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "Queued" {
+		t.Fatalf("state = %s, want Queued (lock held elsewhere)", state)
+	}
+}

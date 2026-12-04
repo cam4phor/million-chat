@@ -133,7 +133,7 @@ func releaseRuns(ctx context.Context, tx pgx.Tx, riv *river.Client[pgx.Tx], b bu
 			if !c.deadline().After(now) {
 				continue
 			}
-			if _, err := tx.Exec(ctx, `UPDATE runs SET state = 'Dispatched' WHERE id = $1`, c.run.ID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE runs SET state = 'Dispatched', dispatched_at = $2 WHERE id = $1`, c.run.ID, now); err != nil {
 				return released, fmt.Errorf("dispatch: run %d: %w", c.run.ID, err)
 			}
 			args := engine.ArgsFor(c.run.Step, engine.StepArgs{RunID: c.run.ID, Attempt: c.run.Attempt})

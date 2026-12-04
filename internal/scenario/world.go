@@ -394,8 +394,13 @@ func (w *World) RunFor(d time.Duration) {
 	}
 }
 
-// sweep is the sweeper hook (design §8.5); a no-op until Task 11.
-func (w *World) sweep() {}
+// sweep runs the sweeper (dispatch.Sweep, design §8.5) once.
+func (w *World) sweep() {
+	w.T.Helper()
+	if err := dispatch.Sweep(w.Ctx, w.Pool, w.Clock); err != nil {
+		w.T.Fatalf("scenario: sweep: %v", err)
+	}
+}
 
 // StartStep runs T4a for the run's current step now (the run must be
 // Queued); finish() makes the Meta call and runs T4b. For "during the call"
