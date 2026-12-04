@@ -129,3 +129,36 @@ func TestFacebook_NextPageMustStayOnFacebookHost(t *testing.T) {
 		t.Fatalf("own host err = %v", err)
 	}
 }
+
+func TestFacebook_PermissionRefusalMeansDashboardManaged(t *testing.T) {
+	c, _ := fbServer(t, fbSrc{}, func(w http.ResponseWriter, r *http.Request) {
+		graphErr(w, 403, `{"error":{"code":200,"message":"Requires pages_manage_metadata permission"}}`)
+	})
+	if ok, err := c.SubscribedApps(context.Background(), 1); err != nil || !ok {
+		t.Fatalf("SubscribedApps = %v, %v; want true, nil", ok, err)
+	}
+	if err := c.Subscribe(context.Background(), 1); err != nil {
+		t.Fatalf("Subscribe = %v, want nil", err)
+	}
+}
+
+func TestFacebook_OtherSubscribeErrorsStay(t *testing.T) {
+	c, _ := fbServer(t, fbSrc{}, func(w http.ResponseWriter, r *http.Request) {
+		graphErr(w, 500, `{"error":{"code":2,"message":"temporary"}}`)
+	})
+	if _, err := c.SubscribedApps(context.Background(), 1); err == nil {
+		t.Fatal("SubscribedApps: want the error")
+	}
+	if err := c.Subscribe(context.Background(), 1); err == nil {
+		t.Fatal("Subscribe: want the error")
+	}
+}
+
+func TestInstagram_PermissionRefusalIsAnError(t *testing.T) {
+	c, _ := fbServer(t, tokSrc{}, func(w http.ResponseWriter, r *http.Request) {
+		graphErr(w, 403, `{"error":{"code":200,"message":"no"}}`)
+	})
+	if err := c.Subscribe(context.Background(), 1); err == nil {
+		t.Fatal("an Instagram Login account must still see the refusal")
+	}
+}

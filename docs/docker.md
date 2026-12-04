@@ -162,7 +162,7 @@ Use **Connect with Facebook** if your Meta app has no Instagram Login (its Insta
 3. In **Facebook Login for Business → Configurations**, create a configuration with a **User access token**, those permissions, and the Pages and Instagram accounts as assets. Set `MC_FB_CONFIG_ID` to its id.
 4. Choose **Connect with Facebook**, sign in with the Facebook user who manages the Page, and select the Page and its Instagram account.
 
-Every Instagram account linked to a Page you select is connected. Its token is the Page's token, which does not expire, and all its calls go to `graph.facebook.com`. Comments, messages and postbacks still arrive through the app's Instagram webhook fields (step 3); the app also subscribes to the Page.
+Every Instagram account linked to a Page you select is connected. Its token is the Page's token, which does not expire, and all its calls go to `graph.facebook.com`. Comments, messages and postbacks arrive through the app's Instagram webhook fields (step 3). The app also subscribes to the Page, which needs `pages_manage_metadata`. If your app cannot get that permission, turn on **Webhook Subscription** for the account under **Use cases → Instagram API → API setup with Unified login → Generate access tokens**; million-chat then treats the subscription as managed there and still backfills comments every hour.
 
 An account connected with Instagram can instead link its Page later: in **Settings**, choose **Connect Facebook Page** under the account. DMs and private replies then go through the Page; public replies and follow checks keep the Instagram token.
 

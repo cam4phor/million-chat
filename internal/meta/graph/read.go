@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
@@ -174,6 +175,13 @@ func owner(cr Cred) string {
 func (c *Client) SubscribedApps(ctx context.Context, acct int64) (bool, error) {
 	var fb bool
 	raw, err := c.get(ctx, "subscribed_apps", acct, func(cr Cred) string { fb = cr.Facebook; return owner(cr) + "/subscribed_apps" }, nil)
+	if fb && dashboardManaged(err) {
+		// The app cannot read the Page's subscription; the dashboard's
+		// Webhook Subscription switch holds it. Reported as subscribed so the
+		// hourly check moves on to its comment backfill.
+		slog.Info("graph: page subscription is managed in the Meta dashboard", "account", acct)
+		return true, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -198,14 +206,27 @@ func (c *Client) SubscribedApps(ctx context.Context, acct int64) (bool, error) {
 
 // Subscribe subscribes the app to the account's comments, messages and postbacks.
 func (c *Client) Subscribe(ctx context.Context, acct int64) error {
+	var fb bool
 	_, err := c.authed(ctx, "subscribe", http.MethodPost, acct, func(cr Cred) string {
 		fields := subscribedFields
-		if cr.Facebook {
+		if fb = cr.Facebook; fb {
 			fields = fbSubscribedFields
 		}
 		return c.versionedFor(cr, owner(cr)+"/subscribed_apps") + "?" + url.Values{"subscribed_fields": {fields}}.Encode()
 	}, "", nil)
+	if fb && dashboardManaged(err) {
+		slog.Info("graph: page subscription is managed in the Meta dashboard", "account", acct)
+		return nil
+	}
 	return err
+}
+
+// dashboardManaged reports a permission refusal (code 10 or 200-299) on a
+// Page's subscribed_apps: an app without pages_manage_metadata, whose Page
+// subscription is the Meta dashboard's Webhook Subscription switch.
+func dashboardManaged(err error) bool {
+	var ge *meta.GraphError
+	return errors.As(err, &ge) && (ge.Code == codePermission || (ge.Code >= 200 && ge.Code < 300))
 }
 
 // ListReels returns one page of the account's reels (media_product_type REELS)
