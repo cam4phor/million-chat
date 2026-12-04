@@ -114,11 +114,18 @@ func statusOf(err error) int {
 // is not the person's to fix.
 func userMessage(err error) string {
 	var bad BadInputError
+	var invalid ValidationError
 	switch {
 	case errors.As(err, &bad):
 		return bad.Msg
 	case errors.Is(err, ErrMetaUnavailable):
 		return "Instagram didn't answer; try again in a moment"
+	case errors.As(err, &invalid):
+		msgs := make([]string, len(invalid.Problems))
+		for i, p := range invalid.Problems {
+			msgs[i] = p.Message
+		}
+		return strings.Join(msgs, "; ")
 	case errors.Is(err, ErrNeedsPublish), errors.Is(err, ErrDuplicateReel):
 		return err.Error()
 	}
@@ -165,8 +172,14 @@ func (s *server) reelsPage(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, sess)
 		return
 	}
+	s.showReels(w, r, sess, acct, http.StatusOK, "")
+}
+
+// showReels renders the grid; a non-empty notice (a refused Set up) is shown
+// above it with status.
+func (s *server) showReels(w http.ResponseWriter, r *http.Request, sess Session, acct int64, status int, notice string) {
 	grid, err := s.svc.Reels(r.Context(), sess.WorkspaceID, acct, r.URL.Query().Get("after"))
-	pd := pageData{Title: "Reels", CSRF: sess.CSRF, SignedIn: true}
+	pd := pageData{Title: "Reels", CSRF: sess.CSRF, SignedIn: true, Error: notice}
 	if err != nil {
 		if msg := userMessage(err); msg != "" {
 			pd.Error, pd.Data = msg, reelsView{AccountID: acct}
@@ -195,7 +208,7 @@ func (s *server) reelsPage(w http.ResponseWriter, r *http.Request) {
 		v.Cards = append(v.Cards, c)
 	}
 	pd.Data = v
-	s.render(w, http.StatusOK, "reels", pd)
+	s.render(w, status, "reels", pd)
 }
 
 func excerpt(s string, n int) string {
@@ -222,8 +235,8 @@ func (s *server) setUpWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.svc.CreateWorkflow(r.Context(), sess.WorkspaceID, acct, r.PostFormValue("media_id"))
 	switch {
-	case errors.Is(err, ErrDuplicateReel), errors.As(err, new(BadInputError)):
-		http.Redirect(w, r, "/accounts/"+strconv.FormatInt(acct, 10)+"/reels", http.StatusSeeOther)
+	case userMessage(err) != "":
+		s.showReels(w, r, sess, acct, statusOf(err), userMessage(err))
 	case err != nil:
 		s.failure(w, sess, "set up workflow", err)
 	default:

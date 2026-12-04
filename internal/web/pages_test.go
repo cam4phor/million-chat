@@ -323,7 +323,41 @@ func TestStatic_AppJSAndCSP(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `src="/static/app.js"`) || strings.Contains(rec.Body.String(), "onclick=") {
 		t.Errorf("editor must load app.js and use no inline handlers")
 	}
-	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src") && !strings.Contains(csp, "default-src 'self'") {
-		t.Errorf("csp = %q", csp)
+	csp := rec.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'self'", "img-src 'self' https: data:"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("csp = %q lacks %q", csp, want)
+		}
+	}
+}
+
+func TestSetUp_DuplicateShowsMessage(t *testing.T) {
+	a := newAPIEnv(t)
+	a.fake.SetReelPages(a.acct, metafake.ReelPage{Reels: []meta.Reel{{ID: "m1", Caption: "c", MediaType: "VIDEO", Timestamp: t0}}})
+	a.create(t, "m1")
+	rec := a.postForm("/accounts/"+itoa(a.acct)+"/workflows", url.Values{"media_id": {"m1"}})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "this reel already has a workflow") ||
+		!strings.Contains(rec.Header().Get("Content-Type"), "text/html") {
+		t.Errorf("duplicate set up = %d %s", rec.Code, rec.Body)
+	}
+	rec = a.postForm("/accounts/"+itoa(a.acct)+"/workflows", url.Values{"media_id": {" "}})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "pick a reel") {
+		t.Errorf("empty set up = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestEditor_FollowGateSave(t *testing.T) {
+	a := newAPIEnv(t)
+	wf := a.create(t, "m1")
+	form := url.Values{"step1_kind": {"follow_gate"}, "step1_ask_text": {"Follow me first"}, "step1_done_title": {"Done"}, "step1_text": {"ignored"}}
+	if rec := a.postForm(a.wfPath(wf, "/edit"), form); rec.Code != http.StatusSeeOther {
+		t.Fatalf("save = %d %s", rec.Code, rec.Body)
+	}
+	if draft, _ := a.draftOf(t, wf); !reflect.DeepEqual(normJSON(t, draft), normJSON(t, steps(followStep))) {
+		t.Errorf("draft_steps = %s", draft)
+	}
+	body := a.get(a.wfPath(wf, "/edit")).Body.String()
+	if !strings.Contains(body, "Follow me first") || !strings.Contains(body, `value="Done"`) {
+		t.Errorf("editor lacks the follow gate fields")
 	}
 }
