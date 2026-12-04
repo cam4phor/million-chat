@@ -258,6 +258,45 @@ func TestConnect_OtherWorkspace(t *testing.T) {
 	}
 }
 
+func TestConnect_UsedElsewhere(t *testing.T) {
+	c := newConnectEnv(t)
+	other := c.otherWorkspace(t)
+	c.exec(t, `INSERT INTO ig_accounts (workspace_id, ig_user_id, status, username) VALUES ($1, $2, 'disconnected', 'theirs')`, other, igUserID)
+	_, err := c.svc.Connect(context.Background(), c.ws, c.grant(), c.profile())
+	if !errors.Is(err, web.ErrUsedElsewhere) || errors.Is(err, web.ErrConnectedElsewhere) {
+		t.Fatalf("err = %v, want ErrUsedElsewhere", err)
+	}
+	if n := c.count(t, `SELECT count(*) FROM ig_accounts WHERE workspace_id = $1 AND username = 'theirs' AND status = 'disconnected' AND token_enc IS NULL`, other); n != 1 {
+		t.Error("the foreign row changed")
+	}
+	if n := c.count(t, `SELECT count(*) FROM rate_buckets`); n != 0 {
+		t.Error("buckets were created")
+	}
+	sess, _ := c.signIn(t)
+	rec := c.callback(sess, "code=abc&state="+c.startState(t, sess))
+	if !strings.Contains(rec.Body.String(), "Moving it between workspaces is not supported yet.") {
+		t.Errorf("page = %d %q", rec.Code, rec.Body)
+	}
+}
+
+func TestConnect_EmptyUserID(t *testing.T) {
+	c := newConnectEnv(t)
+	p := c.profile()
+	p.IGUserID = ""
+	if _, err := c.svc.Connect(context.Background(), c.ws, c.grant(), p); err == nil {
+		t.Fatal("want an error")
+	}
+	c.fake.SetProfile(p)
+	sess, _ := c.signIn(t)
+	rec := c.callback(sess, "code=abc&state="+c.startState(t, sess))
+	if rec.Code == http.StatusSeeOther || !strings.Contains(rec.Body.String(), "Try again") {
+		t.Errorf("callback = %d", rec.Code)
+	}
+	if n := c.count(t, `SELECT count(*) FROM ig_accounts`); n != 0 {
+		t.Errorf("ig_accounts = %d, want 0", n)
+	}
+}
+
 func TestCallback_Success(t *testing.T) {
 	c := newConnectEnv(t)
 	sess, _ := c.signIn(t)
@@ -358,8 +397,16 @@ func TestDisconnect(t *testing.T) {
 	}
 	c.exec(t, `INSERT INTO workflows (ig_account_id, media_id, status) VALUES ($1, 'm1', 'active'), ($1, 'm2', 'paused'), ($1, 'm3', 'unpublished')`, acct)
 
+	c.exec(t, `INSERT INTO contacts (ig_account_id, ig_user_id) VALUES ($1, 'c1')`, acct)
+	c.exec(t, `INSERT INTO runs (workflow_id, ig_account_id, contact_id, origin, state, step, limit_kind, created_at, due_at)
+		SELECT w.id, $1, ct.id, 'comment', 'Queued', 'greeting', 'private_reply', $2, $2
+		FROM workflows w, contacts ct WHERE w.ig_account_id = $1 AND w.media_id = 'm1' AND ct.ig_account_id = $1`, acct, t0)
+
 	sess, csrf := c.signIn(t)
 	rec := c.do(disconnectReq(sess, csrf, acct))
+	if n := c.count(t, `SELECT count(*) FROM runs WHERE ig_account_id = $1 AND state = 'Expired' AND expired_by = 'unpublish'`, acct); rec.Code == http.StatusOK && n != 1 {
+		t.Errorf("expired-by-unpublish runs = %d, want 1", n)
+	}
 	if rec.Code != http.StatusOK && rec.Code != http.StatusNoContent {
 		t.Fatalf("disconnect = %d %s", rec.Code, rec.Body)
 	}

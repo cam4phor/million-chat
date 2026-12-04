@@ -22,6 +22,10 @@ const stateTTL = 10 * time.Minute
 var (
 	// ErrConnectedElsewhere: another workspace already owns this Instagram account.
 	ErrConnectedElsewhere = errors.New("web: instagram account is connected to another workspace")
+	// ErrUsedElsewhere: another workspace owned this account and has since
+	// disconnected it (or Meta deauthorized it). Moving an account between
+	// workspaces is not supported until the hosted edition (R54).
+	ErrUsedElsewhere = errors.New("web: instagram account was used in another workspace")
 	// ErrNotFound: no such account in the session's workspace.
 	ErrNotFound = errors.New("web: not found")
 )
@@ -37,6 +41,9 @@ func (s *server) redirectURI() string { return s.d.Cfg.AdminURL + "/auth/instagr
 // the same workspace's account replaces the token and lifts only the pause
 // that waits for a reconnect (R53).
 func (svc *Service) Connect(ctx context.Context, ws int64, g meta.TokenGrant, p meta.Profile) (int64, error) {
+	if p.IGUserID == "" {
+		return 0, errors.New("web: connect: profile has no Instagram user id")
+	}
 	now := svc.d.Clock.Now()
 	var acct int64
 	err := store.InTx(ctx, svc.d.Pool, func(tx pgx.Tx) error {
@@ -44,13 +51,17 @@ func (svc *Service) Connect(ctx context.Context, ws int64, g meta.TokenGrant, p 
 			return fmt.Errorf("insert account: %w", err)
 		}
 		var owner int64
-		if err := tx.QueryRow(ctx, `SELECT id, workspace_id FROM ig_accounts WHERE ig_user_id = $1 FOR UPDATE`, p.IGUserID).Scan(&acct, &owner); err != nil {
+		var status string
+		if err := tx.QueryRow(ctx, `SELECT id, workspace_id, status FROM ig_accounts WHERE ig_user_id = $1 FOR UPDATE`, p.IGUserID).Scan(&acct, &owner, &status); err != nil {
 			return fmt.Errorf("lock account: %w", err)
 		}
 		if owner != ws {
+			if status == "disconnected" || status == "deauthorized" {
+				return ErrUsedElsewhere
+			}
 			return ErrConnectedElsewhere
 		}
-		if _, err := tx.Exec(ctx, `UPDATE ig_accounts SET username = $2, picture_url = $3, connected_at = $4, status = 'active' WHERE id = $1`,
+		if _, err := tx.Exec(ctx, `UPDATE ig_accounts SET username = $2, picture_url = $3, connected_at = $4, status = 'unsubscribed' WHERE id = $1`,
 			acct, p.Username, p.PictureURL, now); err != nil {
 			return fmt.Errorf("update account: %w", err)
 		}
@@ -67,15 +78,17 @@ func (svc *Service) Connect(ctx context.Context, ws int64, g meta.TokenGrant, p 
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, ErrConnectedElsewhere) {
+		if errors.Is(err, ErrConnectedElsewhere) || errors.Is(err, ErrUsedElsewhere) {
 			return 0, err
 		}
 		return 0, fmt.Errorf("web: connect: %w", err)
 	}
-	// R39: no transaction is open during the Meta call.
+	// R39: no transaction is open during the Meta call. The account is
+	// already committed as unsubscribed; a dropped request must not lose the
+	// subscribe result.
+	ctx = context.WithoutCancel(ctx)
 	if serr := svc.d.Meta.Subscribe(ctx, acct); serr != nil {
 		slog.Warn("web: subscribe after connect failed", "account", acct, "err", serr)
-		_, err = svc.d.Pool.Exec(ctx, `UPDATE ig_accounts SET status = 'unsubscribed' WHERE id = $1`, acct)
 	} else {
 		_, err = svc.d.Pool.Exec(ctx, `UPDATE ig_accounts SET last_subscribed_ok = $2, status = 'active' WHERE id = $1`, acct, svc.d.Clock.Now())
 	}
@@ -197,7 +210,15 @@ func (s *server) connectCallback(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadGateway, "We could not read the Instagram account's profile.")
 		return
 	}
+	if prof.IGUserID == "" {
+		fail(http.StatusBadGateway, "We could not read the Instagram account's profile.")
+		return
+	}
 	if _, err := s.svc.Connect(ctx, sess.WorkspaceID, grant, prof); err != nil {
+		if errors.Is(err, ErrUsedElsewhere) {
+			fail(http.StatusConflict, "This Instagram account was used in another workspace. Moving it between workspaces is not supported yet.")
+			return
+		}
 		if errors.Is(err, ErrConnectedElsewhere) {
 			fail(http.StatusConflict, "This Instagram account is connected to another workspace. Disconnect it there first.")
 			return
