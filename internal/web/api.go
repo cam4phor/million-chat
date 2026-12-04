@@ -56,7 +56,7 @@ func writeServiceError(w http.ResponseWriter, what string, err error) {
 		writeError(w, http.StatusNotFound, "not found")
 	case errors.As(err, &bad):
 		writeError(w, http.StatusBadRequest, bad.Msg)
-	case errors.Is(err, ErrDuplicateReel), errors.Is(err, ErrNeedsPublish), errors.Is(err, ErrWasUnpublished):
+	case errors.Is(err, ErrDuplicateReel), errors.Is(err, ErrNeedsPublish):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.As(err, &invalid):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"errors": invalid.Problems})

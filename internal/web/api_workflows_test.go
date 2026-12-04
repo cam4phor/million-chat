@@ -446,10 +446,13 @@ func TestPublish_ValidKeywordAndStepCombos(t *testing.T) {
 
 func TestSharedDMKeyword(t *testing.T) {
 	a := newAPIEnv(t)
-	w1, w2, w3 := a.create(t, "m1"), a.create(t, "m2"), a.create(t, "m3")
-	for id, kw := range map[int64]string{w1: "LINK", w2: "link", w3: "price"} {
+	w1, w2, w3, w4, w5 := a.create(t, "m1"), a.create(t, "m2"), a.create(t, "m3"), a.create(t, "m4"), a.create(t, "m5")
+	for id, kw := range map[int64]string{w1: "LINK", w2: "link", w3: "price", w4: "Link", w5: "link"} {
 		a.setDraft(t, id, `[]`, nil, kw)
 	}
+	a.exec(t, `UPDATE workflows SET status = 'active' WHERE id = ANY($1)`, []int64{w1, w2})
+	a.exec(t, `UPDATE workflows SET status = 'paused' WHERE id = $1`, w4)
+	// w5 stays a draft.
 	type shared struct {
 		WorkflowID int64  `json:"workflow_id"`
 		MediaID    string `json:"media_id"`
@@ -460,19 +463,61 @@ func TestSharedDMKeyword(t *testing.T) {
 			S []shared `json:"shared_dm_keyword"`
 		}](t, rec).S
 	}
-	if got := get(w1); !reflect.DeepEqual(got, []shared{{w2, "m2"}}) {
-		t.Errorf("w1 shares with %+v, want m2 only", got)
+	// R59: only active and paused workflows, the ones a DM can pick.
+	if got := get(w1); !reflect.DeepEqual(got, []shared{{w2, "m2"}, {w4, "m4"}}) {
+		t.Errorf("w1 shares with %+v, want m2 and m4 (not the draft m5)", got)
 	}
-	if got := get(w2); !reflect.DeepEqual(got, []shared{{w1, "m1"}}) {
-		t.Errorf("w2 shares with %+v, want m1 only", got)
+	if got := get(w2); !reflect.DeepEqual(got, []shared{{w1, "m1"}, {w4, "m4"}}) {
+		t.Errorf("w2 shares with %+v, want m1 and m4", got)
 	}
 	if got := get(w3); len(got) != 0 {
 		t.Errorf("w3 shares with %+v, want none", got)
 	}
-	// An unpublished workflow no longer answers DMs, so it is not listed.
-	a.exec(t, `UPDATE workflows SET status = 'unpublished' WHERE id = $1`, w2)
+	a.exec(t, `UPDATE workflows SET status = 'unpublished' WHERE id = ANY($1)`, []int64{w2, w4})
 	if got := get(w1); len(got) != 0 {
-		t.Errorf("w1 shares with %+v after w2 unpublished, want none", got)
+		t.Errorf("w1 shares with %+v after w2 and w4 unpublished, want none", got)
+	}
+}
+
+// R57: publishing an unpublished workflow makes it active again and reopens
+// the runs the unpublish expired.
+func TestPublish_AfterUnpublish(t *testing.T) {
+	a := newAPIEnv(t)
+	id := a.create(t, "m1")
+	a.setDraft(t, id, steps(greetStep, linkStep), nil, "")
+	path := "/api/workflows/" + itoa(id)
+	if rec := a.call("POST", path+"/publish", ""); rec.Code != http.StatusOK {
+		t.Fatalf("publish = %d %s", rec.Code, rec.Body)
+	}
+	a.exec(t, `INSERT INTO contacts (ig_account_id, ig_user_id) VALUES ($1, 'c1'), ($1, 'c2')`, a.acct)
+	a.exec(t, `INSERT INTO runs (workflow_id, ig_account_id, contact_id, origin, state, step, limit_kind, created_at, due_at, expired_by)
+		SELECT $3, $1, ct.id, 'comment', CASE WHEN ct.ig_user_id = 'c1' THEN 'Queued' ELSE 'Expired' END, 'greeting', 'private_reply', $2, $2,
+		       CASE WHEN ct.ig_user_id = 'c1' THEN '' ELSE 'deadline' END
+		FROM contacts ct WHERE ct.ig_account_id = $1`, a.acct, t0, id)
+	if rec := a.call("POST", path+"/unpublish", ""); rec.Code != http.StatusOK {
+		t.Fatalf("unpublish = %d %s", rec.Code, rec.Body)
+	}
+	if n := a.count(t, `SELECT count(*) FROM runs WHERE workflow_id = $1 AND state = 'Expired' AND expired_by = 'unpublish'`, id); n != 1 {
+		t.Fatalf("expired by unpublish = %d, want 1", n)
+	}
+
+	a.clk.Advance(time.Hour)
+	a.exec(t, `UPDATE workflows SET draft_steps = $2::jsonb WHERE id = $1`, id, steps(pubReply, greetStep, linkStep))
+	rec := a.call("POST", path+"/publish", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("republish = %d %s", rec.Code, rec.Body)
+	}
+	if n := a.count(t, `SELECT count(*) FROM workflows WHERE id = $1 AND status = 'active' AND published_at = $2 AND jsonb_array_length(live_steps) = 3`, id, t0.Add(time.Hour)); n != 1 {
+		t.Error("workflow is not active with the new steps live")
+	}
+	if n := a.count(t, `SELECT count(*) FROM runs WHERE workflow_id = $1 AND state = 'Expired' AND expired_by = 'deadline'`, id); n != 2 {
+		t.Errorf("expired by deadline = %d, want 2 (both Expired runs)", n)
+	}
+	if n := a.count(t, `SELECT count(*) FROM runs WHERE workflow_id = $1 AND expired_by = 'unpublish'`, id); n != 0 {
+		t.Errorf("expired by unpublish = %d, want 0", n)
+	}
+	if n := a.count(t, `SELECT count(*) FROM runs WHERE workflow_id = $1 AND state = 'Queued'`, id); n != 0 {
+		t.Errorf("queued = %d, want 0: reopening must not restart a run by itself", n)
 	}
 }
 

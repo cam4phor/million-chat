@@ -102,7 +102,7 @@ func TestScenarioCoverage(t *testing.T) {
 		}
 	}
 	var missing []string
-	for n := 1; n <= 38; n++ {
+	for n := 1; n <= 39; n++ {
 		if k := fmt.Sprintf("%02d", n); !have[k] {
 			missing = append(missing, "S"+k)
 		}
@@ -113,5 +113,5 @@ func TestScenarioCoverage(t *testing.T) {
 	if len(skipped) > 0 {
 		t.Errorf("scenario tests that skip: %s", strings.Join(skipped, "; "))
 	}
-	t.Logf("scenario coverage: %d of 38", 38-len(missing))
+	t.Logf("scenario coverage: %d of 39", 39-len(missing))
 }

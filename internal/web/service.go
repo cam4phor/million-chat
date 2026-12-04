@@ -8,13 +8,10 @@ import (
 	"log/slog"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/million-chat/mc/internal/actions"
 	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/model"
@@ -37,9 +34,6 @@ var (
 	ErrDuplicateReel = errors.New("this reel already has a workflow")
 	// ErrNeedsPublish: pause, resume or unpublish on a draft (R56).
 	ErrNeedsPublish = errors.New("publish this workflow first")
-	// ErrWasUnpublished: publish on an unpublished workflow (R56 lets only
-	// draft, paused and active ones go live).
-	ErrWasUnpublished = errors.New("this workflow was unpublished")
 	// ErrMetaUnavailable: Instagram did not answer the reel list.
 	ErrMetaUnavailable = errors.New("instagram did not answer")
 )
@@ -237,8 +231,8 @@ type Workflow struct {
 
 // GetWorkflow returns the workflow and the other reels of its account whose
 // DM keyword is the same (case-insensitively), so the editor can warn that a
-// DM of that word opens a reel picker. Unpublished workflows no longer answer
-// DMs and are not listed.
+// DM of that word opens a reel picker. Only active and paused workflows are
+// listed: those are the ones a DM can pick (R59, §8.2).
 func (svc *Service) GetWorkflow(ctx context.Context, ws, id int64) (Workflow, error) {
 	w := Workflow{ID: id}
 	err := svc.d.Pool.QueryRow(ctx, `SELECT w.ig_account_id, w.media_id, w.status, w.draft_steps, w.live_steps, w.keywords, w.dm_keyword, w.published_at
@@ -253,7 +247,7 @@ func (svc *Service) GetWorkflow(ctx context.Context, ws, id int64) (Workflow, er
 	w.SharedDMKeyword = []SharedRef{}
 	if w.DMKeyword != "" {
 		rows, err := svc.d.Pool.Query(ctx, `SELECT id, media_id FROM workflows
-			WHERE ig_account_id = $1 AND id <> $2 AND status <> 'unpublished' AND lower(dm_keyword) = lower($3) ORDER BY id`,
+			WHERE ig_account_id = $1 AND id <> $2 AND status IN ('active', 'paused') AND lower(dm_keyword) = lower($3) ORDER BY id`,
 			w.AccountID, id, w.DMKeyword)
 		if err != nil {
 			return Workflow{}, fmt.Errorf("web: shared dm keyword: %w", err)
@@ -272,7 +266,7 @@ func (svc *Service) GetWorkflow(ctx context.Context, ws, id int64) (Workflow, er
 }
 
 // PublishWorkflow validates the draft and, if it has no problems, copies it to
-// live, sets published_at to now and moves a draft to active (a paused one
+// live, sets published_at to now and moves a draft or unpublished workflow to active (R57: runs it expired by unpublish become expired by deadline, so a new comment restarts them; a paused one
 // stays paused until the engine's Resume at the end, which also frees its Held
 // runs; an active one stays active). Problems come back as ValidationError
 // with every one found. Runs made earlier keep their own copy of the steps.
@@ -292,21 +286,21 @@ func (svc *Service) PublishWorkflow(ctx context.Context, ws, id int64) (time.Tim
 		if err != nil {
 			return fmt.Errorf("lock: %w", err)
 		}
-		if was == "unpublished" {
-			return ErrWasUnpublished
-		}
 		if problems := validateDraft(draft, keywords, dm); len(problems) > 0 {
 			return ValidationError{problems}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE workflows SET live_steps = draft_steps, published_at = $2,
-			status = CASE WHEN status = 'draft' THEN 'active' ELSE status END WHERE id = $1`, id, now); err != nil {
+			status = CASE WHEN status IN ('draft', 'unpublished') THEN 'active' ELSE status END WHERE id = $1`, id, now); err != nil {
 			return fmt.Errorf("go live: %w", err)
+		}
+		if was == "unpublished" { // R57
+			return engine.ReopenUnpublishedRuns(ctx, tx, id)
 		}
 		return nil
 	})
 	if err != nil {
 		var ve ValidationError
-		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrWasUnpublished) || errors.As(err, &ve) {
+		if errors.Is(err, ErrNotFound) || errors.As(err, &ve) {
 			return time.Time{}, err
 		}
 		return time.Time{}, fmt.Errorf("web: publish workflow %d: %w", id, err)
@@ -359,78 +353,4 @@ func (svc *Service) workflowStatus(ctx context.Context, ws, id int64) (string, e
 		return "", fmt.Errorf("web: workflow %d status: %w", id, err)
 	}
 	return status, nil
-}
-
-const (
-	maxSteps        = 3
-	maxKeywordChars = 30
-	stepOrderHelp   = "steps go public reply, greeting, follow gate, link"
-)
-
-// stepOrder is the position each step kind may take; stepLabel is how its
-// messages name it.
-var (
-	stepOrder = map[string]int{"public_reply": 0, "greeting": 1, "follow_gate": 2, "link": 3}
-	stepLabel = map[string]string{"public_reply": "public reply", "greeting": "greeting", "follow_gate": "follow gate", "link": "link"}
-)
-
-// validateDraft is the publish check (R21). It returns every problem, not the
-// first: workflow-level count, a missing greeting or link, then each step in
-// order, then the keywords.
-func validateDraft(steps []model.StepSpec, keywords []string, dmKeyword string) []StepProblem {
-	var ps []StepProblem
-	add := func(step, msg string) { ps = append(ps, StepProblem{step, msg}) }
-	set := actions.New(nil)
-
-	if len(steps) > maxSteps {
-		add("", fmt.Sprintf("a workflow has at most %d steps", maxSteps))
-	}
-	has := map[string]bool{}
-	for _, s := range steps {
-		has[s.Kind] = true
-	}
-	if !has["greeting"] {
-		add("greeting", "add a greeting")
-	}
-	if !has["link"] {
-		add("link", "add a link")
-	}
-	prev := -1
-	for _, s := range steps {
-		act, ok := set.ForKind(s.Kind)
-		if !ok {
-			add(s.Kind, "unknown step type")
-			continue
-		}
-		switch pos := stepOrder[s.Kind]; {
-		case pos == prev:
-			add(s.Kind, fmt.Sprintf("only one %s is allowed", stepLabel[s.Kind]))
-		case pos < prev:
-			add(s.Kind, fmt.Sprintf("%s is out of order: %s", stepLabel[s.Kind], stepOrderHelp))
-		default:
-			prev = pos
-		}
-		if err := act.Validate(s.Config); err != nil {
-			add(s.Kind, err.Error())
-		}
-	}
-
-	emptyKeyword := false
-	for _, k := range keywords {
-		switch {
-		case k == "":
-			emptyKeyword = true
-		case strings.ContainsFunc(k, unicode.IsSpace):
-			add("keywords", fmt.Sprintf("keyword %q can't contain spaces", k))
-		case utf8.RuneCountInString(k) > maxKeywordChars:
-			add("keywords", fmt.Sprintf("keyword %q is at most %d characters", k, maxKeywordChars))
-		}
-	}
-	if emptyKeyword {
-		add("keywords", "keywords can't be empty")
-	}
-	if strings.ContainsFunc(dmKeyword, unicode.IsSpace) {
-		add("dm_keyword", "DM keyword must be a single word")
-	}
-	return ps
 }

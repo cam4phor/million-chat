@@ -436,6 +436,7 @@ Every rule in §8 was checked against these timelines on 4 Dec 2026, and each on
 | S36 | The route job of one DM (same `mid`) runs again after it committed | No change: the run advanced once; `message_dedup.routed_at` is set | T2 |
 | S37 | Greeting-only workflow; run Expired before the link; person DMs the keyword, later comments | DM → no change, run stays Expired; the comment restarts it, outcome `matched` | `advance` row 5, T2 |
 | S38 | Two throttles on one greeting attempt | Two `run_events` rows of kind `throttle` with code 4; one `run_steps` row for the attempt | §8.4 Throttle, §8.6 |
+| S39 | Workflow unpublished, then published again; a person who commented before comments again | Publish sets the workflow active and turns the runs Expired by `unpublish` into Expired by `deadline`; the new comment restarts the run with a new greeting, outcome `matched` | §4.1 item 6, R57, T2 |
 
 ## 9. Interfaces and operations
 
@@ -618,3 +619,5 @@ Answered before the build where possible, and at the latest in the first deploy:
 | 4 Dec 2026 | `deletion_requests` (code, ig_account_id, ig_user_id, status, created_at): `/meta/delete` returns a confirmation code whose status page Meta links to (§9.1) |
 | 4 Dec 2026 | `ig_accounts.username`, `picture_url`, `connected_at`: the account picker and queue view show who is connected and since when |
 | 4 Dec 2026 | `workflows.status` also allows `draft` (R56): `POST /api/workflows` creates a draft with `published_at` NULL; publish moves draft, paused or active to active. The router treats draft like unpublished (`no_workflow`); pause, resume and unpublish on a draft answer 409 |
+
+| 4 Dec 2026 | Publishing an `unpublished` workflow is allowed (R57): it becomes active, and its runs Expired by `unpublish` become Expired by `deadline` so a later comment restarts them (S39). The editor's shared-DM-keyword warning lists only active and paused workflows, the ones a DM can pick (R59) |

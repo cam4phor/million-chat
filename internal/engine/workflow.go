@@ -65,6 +65,19 @@ func Unpublish(ctx context.Context, pool *pgxpool.Pool, _ clock.Clock, workflowI
 				AND state NOT IN ('Done', 'Failed', 'Expired', 'Calling') FOR UPDATE)`)
 }
 
+// ReopenUnpublishedRuns is part of publishing a workflow that was unpublished
+// (R57), in the publish transaction: its runs Expired by unpublish become
+// Expired by deadline, so a later comment restarts them under the T2 and
+// advance rules as for any run whose deadline passed. The caller holds the
+// workflow row FOR UPDATE.
+func ReopenUnpublishedRuns(ctx context.Context, tx pgx.Tx, workflowID int64) error {
+	if _, err := tx.Exec(ctx, `UPDATE runs SET expired_by = 'deadline'
+		WHERE workflow_id = $1 AND state = 'Expired' AND expired_by = 'unpublish'`, workflowID); err != nil {
+		return fmt.Errorf("workflow %d: reopen runs: %w", workflowID, err)
+	}
+	return nil
+}
+
 // changeWorkflow moves the workflow from status `from` ("" = any other than
 // `to`) to `to` (transaction 1), then runs sweep on its runs (transaction 2).
 func changeWorkflow(ctx context.Context, pool *pgxpool.Pool, id int64, from, to, sweep string) error {
