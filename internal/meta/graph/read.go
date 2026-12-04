@@ -37,13 +37,14 @@ func (c *Client) getNext(ctx context.Context, kind string, acct int64, next stri
 }
 
 // parseTime reads Meta's timestamps ("2026-12-04T10:00:00+0000").
-func parseTime(s string) time.Time {
+// ok is false for a missing or malformed timestamp: the caller must not guess.
+func parseTime(s string) (time.Time, bool) {
 	for _, layout := range []string{"2006-01-02T15:04:05-0700", time.RFC3339} {
 		if t, err := time.Parse(layout, s); err == nil {
-			return t.UTC()
+			return t.UTC(), true
 		}
 	}
-	return time.Time{}
+	return time.Time{}, false
 }
 
 // FollowCheck reports whether the user follows the account.
@@ -90,7 +91,14 @@ func (c *Client) RecentOutgoing(ctx context.Context, acct int64, igUserID string
 	var texts []string
 	for _, conv := range b.Data {
 		for _, m := range conv.Messages.Data {
-			if m.From.ID == self && !parseTime(m.CreatedTime).Before(since) {
+			if m.From.ID != self || m.Message == "" {
+				continue
+			}
+			at, ok := parseTime(m.CreatedTime)
+			if !ok {
+				return nil, &meta.GraphError{} // unknown: the caller retries
+			}
+			if !at.Before(since) {
 				texts = append(texts, m.Message)
 			}
 		}
@@ -126,7 +134,10 @@ func (c *Client) ListComments(ctx context.Context, acct int64, mediaID string, s
 			return nil, &meta.GraphError{}
 		}
 		for _, d := range b.Data {
-			at := parseTime(d.Timestamp)
+			at, ok := parseTime(d.Timestamp)
+			if !ok {
+				return nil, &meta.GraphError{} // unknown: the caller retries
+			}
 			if at.Before(since) {
 				return out, nil
 			}
@@ -196,8 +207,9 @@ func (c *Client) ListReels(ctx context.Context, acct int64, after string) ([]met
 	var reels []meta.Reel
 	for _, d := range b.Data {
 		if d.ProductType == "REELS" {
+			ts, _ := parseTime(d.Timestamp) // display only: a bad one is just zero
 			reels = append(reels, meta.Reel{ID: d.ID, Caption: d.Caption, MediaType: d.MediaType,
-				ThumbnailURL: d.ThumbnailURL, Permalink: d.Permalink, Timestamp: parseTime(d.Timestamp)})
+				ThumbnailURL: d.ThumbnailURL, Permalink: d.Permalink, Timestamp: ts})
 		}
 	}
 	next := ""

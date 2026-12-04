@@ -41,10 +41,20 @@ func (c *Client) ExchangeCode(ctx context.Context, code, redirectURI string) (me
 	if err != nil {
 		return meta.TokenGrant{}, err
 	}
+	// Meta answers either flat or wrapped as {"data":[{...}]}.
 	var short struct {
 		AccessToken string `json:"access_token"`
+		Data        []struct {
+			AccessToken string `json:"access_token"`
+		} `json:"data"`
 	}
-	if json.Unmarshal(raw, &short) != nil || short.AccessToken == "" {
+	if json.Unmarshal(raw, &short) != nil {
+		return meta.TokenGrant{}, &meta.GraphError{}
+	}
+	if short.AccessToken == "" && len(short.Data) > 0 {
+		short.AccessToken = short.Data[0].AccessToken
+	}
+	if short.AccessToken == "" {
 		return meta.TokenGrant{}, &meta.GraphError{}
 	}
 	q := url.Values{"grant_type": {"ig_exchange_token"}, "client_secret": {c.cfg.AppSecret}, "access_token": {short.AccessToken}}
@@ -68,7 +78,7 @@ func (c *Client) grant(ctx context.Context, kind, path string, q url.Values, tok
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int64  `json:"expires_in"`
 	}
-	if json.Unmarshal(raw, &b) != nil || b.AccessToken == "" {
+	if json.Unmarshal(raw, &b) != nil || b.AccessToken == "" || b.ExpiresIn <= 0 {
 		return meta.TokenGrant{}, &meta.GraphError{}
 	}
 	return meta.TokenGrant{Token: b.AccessToken, ExpiresAt: c.cfg.Now().Add(time.Duration(b.ExpiresIn) * time.Second)}, nil

@@ -224,3 +224,35 @@ func TestListReels_LastPage(t *testing.T) {
 		t.Fatalf("next = %q err %v url %s", next, err, r.rawURL)
 	}
 }
+
+// An unreadable timestamp is an unknown result, never a stop signal or a drop.
+func TestListComments_BadTimestampIsError(t *testing.T) {
+	srv, _ := newServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"c1","text":"x","timestamp":"garbage","from":{"id":"u"}}]}`)
+	})
+	_, err := newClient(srv, nil, 0).ListComments(t.Context(), 1, "m1", time.Time{})
+	if ge, ok := err.(*meta.GraphError); !ok || ge.Code != 0 || ge.HTTPStatus != 0 {
+		t.Fatalf("err = %v, want the empty GraphError", err)
+	}
+}
+
+func TestRecentOutgoing_BadTimestampIsError(t *testing.T) {
+	srv, _ := newServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"data":[{"messages":{"data":[{"message":"hi","from":{"id":%q},"created_time":""}]}}]}`, testIGID)
+	})
+	got, err := newClient(srv, nil, 0).RecentOutgoing(t.Context(), 1, "555", time.Time{})
+	if ge, ok := err.(*meta.GraphError); !ok || ge.Code != 0 || got != nil {
+		t.Fatalf("got %v, err = %v, want the empty GraphError", got, err)
+	}
+}
+
+func TestRecentOutgoing_SkipsEmptyText(t *testing.T) {
+	srv, _ := newServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"data":[{"messages":{"data":[{"from":{"id":%q},"created_time":"2026-12-04T10:00:00+0000"},
+			{"message":"hi","from":{"id":%q},"created_time":"2026-12-04T10:00:00+0000"}]}}]}`, testIGID, testIGID)
+	})
+	got, err := newClient(srv, nil, 0).RecentOutgoing(t.Context(), 1, "555", time.Time{})
+	if err != nil || !reflect.DeepEqual(got, []string{"hi"}) {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}

@@ -136,3 +136,30 @@ func TestRefreshToken(t *testing.T) {
 		t.Errorf("request = %s %s", r.method, r.rawURL)
 	}
 }
+
+func TestExchangeCode_WrappedShortToken(t *testing.T) {
+	var gotShort string
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"access_token":"WRAPPED-tok","user_id":"1","permissions":"a"}]}`)
+	}))
+	t.Cleanup(tokenSrv.Close)
+	graphSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotShort = r.URL.Query().Get("access_token")
+		fmt.Fprint(w, `{"access_token":"LONG-tok","expires_in":100}`)
+	}))
+	t.Cleanup(graphSrv.Close)
+	g, err := oauthClient(graphSrv.URL, tokenSrv.URL).ExchangeCode(t.Context(), "C", "https://app.test/cb")
+	if err != nil || g.Token != "LONG-tok" || gotShort != "WRAPPED-tok" {
+		t.Fatalf("grant = %+v, short = %q, err = %v", g, gotShort, err)
+	}
+}
+
+func TestGrant_NoExpiryIsError(t *testing.T) {
+	for _, body := range []string{`{"access_token":"T"}`, `{"access_token":"T","expires_in":0}`} {
+		srv, _ := newServer(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body) })
+		g, err := oauthClient(srv.URL, "http://unused").RefreshToken(t.Context(), "OLD")
+		if _, ok := err.(*meta.GraphError); !ok || g.Token != "" {
+			t.Errorf("%s: grant = %+v, err = %v", body, g, err)
+		}
+	}
+}
