@@ -16,12 +16,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/ingest"
 	"github.com/million-chat/mc/internal/meta/metafake"
 	"github.com/million-chat/mc/internal/model"
+	"github.com/million-chat/mc/internal/router"
 	"github.com/million-chat/mc/internal/store/storetest"
 )
 
@@ -105,9 +107,36 @@ func (w *World) igUserID(acct int64) string {
 	return id
 }
 
-// workRouteJobs runs queued route jobs (T2). Task 6 fills it in; until then
-// webhooks are stored and their route jobs stay queued.
-func (w *World) workRouteJobs() {}
+// workRouteJobs works every available route job (T2) with the router's worker
+// and the World's clock, deleting each job afterwards, until none remain. Jobs
+// are listed and deleted through River's client API; production code never
+// touches river_job.
+func (w *World) workRouteJobs() {
+	w.T.Helper()
+	worker := router.NewRouteWorker(w.Pool, w.Clock)
+	for {
+		res, err := w.River.JobList(w.Ctx, river.NewJobListParams().
+			Kinds("route").States(rivertype.JobStateAvailable).First(100))
+		if err != nil {
+			w.T.Fatalf("scenario: list route jobs: %v", err)
+		}
+		if len(res.Jobs) == 0 {
+			return
+		}
+		for _, row := range res.Jobs {
+			var args ingest.RouteArgs
+			if err := json.Unmarshal(row.EncodedArgs, &args); err != nil {
+				w.T.Fatalf("scenario: route job %d args: %v", row.ID, err)
+			}
+			if err := worker.Work(w.Ctx, &river.Job[ingest.RouteArgs]{JobRow: row, Args: args}); err != nil {
+				w.T.Fatalf("scenario: route job %d: %v", row.ID, err)
+			}
+			if _, err := w.River.JobDelete(w.Ctx, row.ID); err != nil {
+				w.T.Fatalf("scenario: delete route job %d: %v", row.ID, err)
+			}
+		}
+	}
+}
 
 func mustJSON(v any) string {
 	b, err := json.Marshal(v)
@@ -347,4 +376,27 @@ func (w *World) Ledger(runID int64) []model.RunStep {
 // Payload is the button payload for a step of a run: "r:<run_id>:<step>".
 func (w *World) Payload(runID int64, step model.Step) string {
 	return fmt.Sprintf("r:%d:%s", runID, step)
+}
+
+// Outcome returns comments.outcome for commentID ("" while unrouted).
+func (w *World) Outcome(commentID string) string {
+	w.T.Helper()
+	var o *string
+	if err := w.Pool.QueryRow(w.Ctx, `SELECT outcome FROM comments WHERE comment_id = $1`, commentID).Scan(&o); err != nil {
+		w.T.Fatalf("scenario: Outcome(%q): %v", commentID, err)
+	}
+	if o == nil {
+		return ""
+	}
+	return *o
+}
+
+// RunCount returns the number of runs in the database.
+func (w *World) RunCount() int {
+	w.T.Helper()
+	var n int
+	if err := w.Pool.QueryRow(w.Ctx, `SELECT count(*) FROM runs`).Scan(&n); err != nil {
+		w.T.Fatalf("scenario: RunCount: %v", err)
+	}
+	return n
 }

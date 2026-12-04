@@ -102,3 +102,11 @@ func firstStep(kind string) model.Step {
 	}
 	return model.Step(kind)
 }
+
+// FirstStep returns the first expanded step of specs; false if specs is empty.
+func FirstStep(specs []model.StepSpec) (model.Step, bool) {
+	if len(specs) == 0 {
+		return "", false
+	}
+	return firstStep(specs[0].Kind), true
+}
