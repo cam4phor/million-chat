@@ -28,7 +28,8 @@ const LockSweeper = "sweeper"
 //   - a run Calling for more than 2 minutes (the worker died during the call)
 //     gets the outcome of a timeout, from meta.Classify: Retry for a
 //     private-reply greeting or a read call, Check for a DM greeting not yet
-//     re-sent, otherwise Uncertain (the run Failed);
+//     re-sent, otherwise Uncertain (the run Failed; a public reply moves on
+//     to its next step instead, R44);
 //   - a run Queued, Held or Waiting past its step's deadline gets the step's
 //     last-column rule (engine.ApplyDeadlineRule).
 //

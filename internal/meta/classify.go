@@ -63,7 +63,8 @@ func transient(step model.Step, viaSendAPI, greetingResent bool) string {
 		return "Check"
 	default:
 		// Other Send API message; the public reply also lands here, since a
-		// retry could post it twice.
+		// retry could post it twice (engine.Apply moves a public reply on
+		// after Uncertain or Fail: it is best-effort, R44).
 		return "Uncertain"
 	}
 }

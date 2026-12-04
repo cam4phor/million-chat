@@ -58,6 +58,11 @@ func TestClassify(t *testing.T) {
 		{"HTTP 4xx with no Graph code", model.StepLink, true, false, &meta.GraphError{HTTPStatus: 404}, "Fail"},
 		{"any other code 999", model.StepLink, true, false, gerr(999, 0, ""), "Fail"},
 		{"non-Graph error counts as timeout", model.StepLink, true, false, errors.New("connection reset"), "Uncertain"},
+		// R44: Classify keeps describing the call; engine.Apply moves a public
+		// reply on after either.
+		{"timeout public reply", model.StepPublicReply, false, false, timeout, "Uncertain"},
+		{"10 public reply", model.StepPublicReply, false, false, gerr(10, 0, ""), "Fail"},
+		{"368 public reply", model.StepPublicReply, false, false, gerr(368, 0, ""), "PauseAccount"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

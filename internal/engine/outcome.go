@@ -14,7 +14,8 @@ import (
 // Apply applies a step's Outcome to r (design §8.4 Outcomes, plus
 // ResendGreeting from the delivery check). The caller holds the run row lock;
 // r is in Calling. Every outcome first writes the step's run_steps row at the
-// current attempt (R25d), then changes the run.
+// current attempt (R25d), then changes the run. Uncertain and Fail end the run,
+// except on the best-effort public reply, which moves on (R44).
 func Apply(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, o model.Outcome) error {
 	now := clk.Now()
 	rec := func(state string) error { return record(ctx, tx, r, r.Step, state, o, now) }
@@ -110,15 +111,18 @@ func Apply(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, o mode
 		r.Attempt++
 		return Enqueue(ctx, tx, clk, r, model.StepGreeting)
 
-	case "Uncertain":
-		if err := rec("uncertain"); err != nil {
+	case "Uncertain", "Fail":
+		state := "failed"
+		if o.Kind == "Uncertain" {
+			state = "uncertain"
+		}
+		if err := rec(state); err != nil {
 			return err
 		}
-		return setState(ctx, tx, r, model.StateFailed)
-
-	case "Fail":
-		if err := rec("failed"); err != nil {
-			return err
+		if r.Step == model.StepPublicReply {
+			// R44: the public reply is best-effort (design §8.6); its
+			// failure is in the ledger and the run goes on, as Skip does.
+			return enterNext(ctx, tx, clk, r, nil)
 		}
 		return setState(ctx, tx, r, model.StateFailed)
 	}

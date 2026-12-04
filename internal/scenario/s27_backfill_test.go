@@ -74,3 +74,41 @@ func (w *World) callsOf(k metafake.CallKind) []metafake.Call {
 	}
 	return out
 }
+
+// TestBackfill_RepeatIsDeduped (S27 variant, R42): a second backfill over the
+// same gap (the app drops again while last_subscribed_ok is stale) lists the
+// same comments again; comment_id dedup stores nothing new and no second run
+// starts.
+func TestBackfill_RepeatIsDeduped(t *testing.T) {
+	w := New(t)
+	acct := w.Account("creator")
+	wf, media := w.Reel(acct, ReelOpts{})
+	start := w.Clock.Now()
+	w.Meta.SetSubscribed(acct, false)
+	w.Meta.AddComment(acct, meta.Comment{ID: "gap_1", MediaID: media, FromID: "bob", Text: "link", CommentedAt: start.Add(20 * time.Minute)})
+	w.Clock.Advance(2 * time.Hour)
+	if err := w.CheckSubscriptions(); err != nil {
+		t.Fatal(err)
+	}
+	before := w.RunOf(wf, "bob")
+
+	w.SetLastSubscribedOK(acct, &start) // stale again
+	w.Meta.SetSubscribed(acct, false)
+	w.Clock.Advance(time.Hour)
+	if err := w.CheckSubscriptions(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(w.callsOf(metafake.KindListComments)); n != 2 {
+		t.Fatalf("list_comments calls = %d, want 2 (the gap was listed again)", n)
+	}
+	var n int
+	if err := w.Pool.QueryRow(w.Ctx, `SELECT count(*) FROM comments`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("comments = %d (err %v), want 1", n, err)
+	}
+	if got := w.RunCount(); got != 1 {
+		t.Fatalf("runs = %d, want 1", got)
+	}
+	if after := w.RunOf(wf, "bob"); after.ID != before.ID || after.Attempt != before.Attempt || *after.CommentID != "gap_1" {
+		t.Fatalf("run changed: before %+v after %+v", before, after)
+	}
+}

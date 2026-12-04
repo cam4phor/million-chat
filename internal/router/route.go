@@ -71,9 +71,18 @@ func (w *RouteWorker) routeComment(ctx context.Context, tx pgx.Tx, a ingest.Rout
 	if err := tx.QueryRow(ctx, `SELECT id FROM ig_accounts WHERE ig_user_id = $1`, a.AccountID).Scan(&acctID); err != nil {
 		return fmt.Errorf("route: account %q: %w", a.AccountID, err)
 	}
+	// R43: the comment row is locked, and a comment that already has an
+	// outcome was routed by an earlier run of this job: a replay changes
+	// nothing (the run may since have moved to a newer comment).
 	var mediaID, text string
-	if err := tx.QueryRow(ctx, `SELECT media_id, text FROM comments WHERE comment_id = $1`, a.CommentID).Scan(&mediaID, &text); err != nil {
+	var routed *string
+	if err := tx.QueryRow(ctx, `SELECT media_id, text, outcome FROM comments WHERE comment_id = $1 FOR UPDATE`,
+		a.CommentID).Scan(&mediaID, &text, &routed); err != nil {
 		return fmt.Errorf("route: comment %s: %w", a.CommentID, err)
+	}
+	if routed != nil {
+		slog.Info("route: comment already routed", "comment", a.CommentID, "outcome", *routed)
+		return nil
 	}
 	setOutcome := func(outcome string) error { return w.setOutcome(ctx, tx, a.CommentID, outcome) }
 	if v.From.ID == a.AccountID {
@@ -175,12 +184,14 @@ func (w *RouteWorker) repeat(ctx context.Context, tx pgx.Tx, now time.Time, comm
 		if !ok {
 			return fmt.Errorf("route: run %d has no steps", r.ID)
 		}
+		// R45: the restarted greeting may be re-sent once again.
 		if _, err := tx.Exec(ctx, `UPDATE runs SET comment_id = $2, attempt = attempt + 1, expired_by = '',
-			call_started_at = NULL, button_sent_at = NULL, created_at = $3 WHERE id = $1`, r.ID, commentID, now); err != nil {
+			call_started_at = NULL, button_sent_at = NULL, greeting_resent = false, created_at = $3 WHERE id = $1`,
+			r.ID, commentID, now); err != nil {
 			return fmt.Errorf("route: restart run %d: %w", r.ID, err)
 		}
 		r.Attempt++
-		r.ExpiredBy, r.CallStartedAt, r.ButtonSentAt, r.CreatedAt = "", nil, nil, now // R18: back of the line
+		r.ExpiredBy, r.CallStartedAt, r.ButtonSentAt, r.GreetingResent, r.CreatedAt = "", nil, nil, false, now // R18: back of the line
 		if err := engine.Enqueue(ctx, tx, w.clk, r, first); err != nil {
 			return err
 		}
@@ -410,15 +421,19 @@ func (w *RouteWorker) advanceReel(ctx context.Context, tx pgx.Tx, acctID, wfID, 
 }
 
 // newDMRun inserts a run with origin dm and no comment, copying the live
-// steps, and enters the first step after the greeting. A unique-key conflict
-// (a concurrent route job) is returned so River retries.
+// steps, and enters the first step after the greeting. A greeting-only
+// workflow has nothing after the greeting, so no run starts (R45) and a later
+// comment still gets its greeting. A unique-key conflict (a concurrent route
+// job) is returned so River retries.
 func (w *RouteWorker) newDMRun(ctx context.Context, tx pgx.Tx, acctID, wfID, contactID int64, steps []model.StepSpec) error {
 	now := w.clk.Now()
+	if len(steps) == 0 {
+		return fmt.Errorf("route: workflow %d has no live steps", wfID)
+	}
 	start, ok := engine.AfterGreeting(steps)
 	if !ok {
-		if start, ok = engine.FirstStep(steps); !ok {
-			return fmt.Errorf("route: workflow %d has no live steps", wfID)
-		}
+		slog.Info("route: DM on a greeting-only workflow starts no run", "workflow", wfID, "contact", contactID)
+		return nil
 	}
 	r := model.Run{
 		WorkflowID: wfID, Steps: steps, IGAccountID: acctID, ContactID: contactID, Origin: "dm",

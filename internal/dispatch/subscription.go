@@ -21,8 +21,9 @@ import (
 const LockSubscription = "subscription"
 
 const (
-	// backfillAfter: a last_subscribed_ok older than this means the previous
-	// hourly check did not see the account subscribed (or its backfill failed).
+	// backfillAfter: a last_subscribed_ok older than this means an earlier
+	// check did not see the account subscribed (or its backfill failed), so
+	// the gap is backfilled even if this check finds it subscribed (R42).
 	backfillAfter = 90 * time.Minute
 	// backfillLead: Meta unsubscribes after 1 h of webhook failures, so the
 	// gap may have begun that long before last_subscribed_ok.
@@ -80,8 +81,10 @@ func checkAccount(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, m me
 			return fmt.Errorf("subscribe: %w", err)
 		}
 	}
+	// R42: backfill after this check's resubscribe (the normal hourly case:
+	// last_subscribed_ok is ~1 h old), or when an earlier check failed.
 	var comments []meta.Comment
-	if last != nil && last.Before(now.Add(-backfillAfter)) {
+	if last != nil && (!subscribed || last.Before(now.Add(-backfillAfter))) {
 		if comments, err = listGap(ctx, pool, m, acct, last.Add(-backfillLead)); err != nil {
 			return err
 		}

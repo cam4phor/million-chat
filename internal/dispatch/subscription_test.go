@@ -237,3 +237,40 @@ func TestCheck_NoTransactionAcrossMetaCalls(t *testing.T) {
 		t.Fatalf("comments = %d, want 1", n)
 	}
 }
+
+// R42: the normal hourly cadence. The check at T0 sees the account
+// subscribed; the app drops at T0+10m; a comment lands in the gap at T0+20m;
+// the check at T0+60m finds it unsubscribed, resubscribes once and backfills
+// the gap although last_subscribed_ok is only 1 h old.
+func TestCheck_HourlyResubscribeBackfills(t *testing.T) {
+	w := scenario.New(t)
+	acct := w.Account("acct")
+	_, media := w.Reel(acct, scenario.ReelOpts{})
+	if err := w.CheckSubscriptions(); err != nil { // T0: subscribed
+		t.Fatal(err)
+	}
+	t0 := w.Clock.Now()
+	w.Clock.Advance(10 * time.Minute)
+	w.Meta.SetSubscribed(acct, false) // T0+10m: the app drops
+	gapAt := t0.Add(20 * time.Minute)
+	w.Meta.AddComment(acct, cmt("gap_1", media, "ann", gapAt))
+	w.Clock.Advance(50 * time.Minute) // T0+60m: the next hourly check
+
+	if err := w.CheckSubscriptions(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(kinds(w, metafake.KindSubscribe)); n != 1 {
+		t.Fatalf("subscribe calls = %d, want 1", n)
+	}
+	lists := kinds(w, metafake.KindListComments)
+	if len(lists) != 1 || lists[0].MediaID != media || !lists[0].Since.Equal(t0.Add(-time.Hour)) {
+		t.Fatalf("list_comments calls = %+v, want one for %s since %v", lists, media, t0.Add(-time.Hour))
+	}
+	var got time.Time
+	if err := w.Pool.QueryRow(w.Ctx, `SELECT commented_at FROM comments WHERE comment_id = 'gap_1'`).Scan(&got); err != nil || !got.Equal(gapAt) {
+		t.Fatalf("gap_1 commented_at = %v (err %v), want %v", got, err, gapAt)
+	}
+	if got := w.LastSubscribedOK(acct); got == nil || !got.Equal(w.Clock.Now()) {
+		t.Fatalf("last_subscribed_ok = %v, want now", got)
+	}
+}

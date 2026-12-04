@@ -2,11 +2,13 @@ package engine_test
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
 
 	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/model"
@@ -476,6 +478,22 @@ func TestFinish_Outcomes(t *testing.T) {
 			t.Fatalf("ledger = %q", st)
 		}
 	})
+	// R44: the public reply is best-effort; a failed or uncertain call is
+	// recorded and the run goes on to the next step.
+	for _, c := range []struct{ kind, ledger string }{{"Uncertain", "uncertain"}, {"Fail", "failed"}} {
+		t.Run("public reply "+c.kind+" moves on", func(t *testing.T) {
+			f := newFixture(t, "active", nil, replySteps)
+			f.callable(t, model.StepPublicReply, model.LimitCommentReply)
+			cl := f.begin(t)
+			f.finish(t, cl, model.Outcome{Kind: c.kind, Code: 10})
+			if got := f.load(t); got.State != model.StateQueued || got.Step != model.StepGreeting || got.Attempt != 1 {
+				t.Fatalf("run = %+v, want Queued on greeting", got)
+			}
+			if st, code := f.ledgerRow(t, model.StepPublicReply, 1); st != c.ledger || code != 10 {
+				t.Fatalf("ledger = %q %d, want %s 10", st, code, c.ledger)
+			}
+		})
+	}
 	t.Run("Done ends the run", func(t *testing.T) {
 		f, c := call(t, &open, model.StepGreeting, model.LimitSendAPI, 1)
 		f.finish(t, c, model.Outcome{Kind: "Done"})
@@ -562,5 +580,36 @@ func TestApplyDeadlineRule(t *testing.T) {
 			f.runAt(t, c.state, c.step, c.kind, "")
 			c.check(t, f, apply(t, f))
 		})
+	}
+}
+
+// actionFunc adapts a function to engine.Action.
+type actionFunc func(ctx context.Context, r *model.Run, cfg json.RawMessage) model.Outcome
+
+func (f actionFunc) Run(ctx context.Context, r *model.Run, cfg json.RawMessage) model.Outcome {
+	return f(ctx, r, cfg)
+}
+
+// R45: the job's context is cancelled (River shutting down) after the Meta
+// call succeeded; T4b still records the outcome.
+func TestStepWorker_FinishSurvivesCancelledJobContext(t *testing.T) {
+	f := newFixture(t, "active", nil, defaultSteps)
+	f.callable(t, model.StepGreeting, model.LimitPrivateReply)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sent := actionFunc(func(context.Context, *model.Run, json.RawMessage) model.Outcome {
+		cancel() // the call went out; then the job context goes
+		return model.Outcome{Kind: "Next"}
+	})
+	w := engine.NewStepWorker[engine.GreetingArgs](f.pool, f.clk, func(model.Step) engine.Action { return sent })
+	job := &river.Job[engine.GreetingArgs]{Args: engine.GreetingArgs{StepArgs: engine.StepArgs{RunID: f.run.ID, Attempt: 1}}}
+	if err := w.Work(ctx, job); err != nil {
+		t.Fatalf("Work = %v, want nil", err)
+	}
+	if got := f.load(t); got.State != model.StateWaiting {
+		t.Fatalf("run = %+v, want Waiting (T4b recorded)", got)
+	}
+	if st, _ := f.ledgerRow(t, model.StepGreeting, 1); st != "sent" {
+		t.Fatalf("ledger = %q, want sent", st)
 	}
 }

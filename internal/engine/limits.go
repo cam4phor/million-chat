@@ -33,4 +33,7 @@ const (
 	RetryBackoff               = 30 * time.Second
 	RetryBackoffMax            = 10 * time.Minute
 	AccountPauseUntilReconnect = 100 * 365 * 24 * time.Hour
+
+	// R45: T4b runs on the job context without its cancel, bounded by this.
+	FinishTimeout = 10 * time.Second
 )

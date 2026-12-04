@@ -113,7 +113,11 @@ func (w *StepWorker[T]) Work(ctx context.Context, job *river.Job[T]) error {
 	callCtx, cancel := context.WithTimeout(ctx, MetaCallDeadline)
 	o := w.actions(c.Run.Step).Run(callCtx, c.Run, c.Config)
 	cancel()
-	return Finish(ctx, w.pool, w.clk, c, o)
+	// R45: the call has happened; a job context cancelled now (shutdown)
+	// must not lose its result, so T4b gets its own bounded context.
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), FinishTimeout)
+	defer cancel()
+	return Finish(finishCtx, w.pool, w.clk, c, o)
 }
 
 // AddStepWorkers registers the step worker for every step kind.
