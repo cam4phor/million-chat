@@ -34,7 +34,8 @@ type Call struct {
 	CommentID string
 	Text      string
 	Buttons   []meta.Button
-	Since     time.Time // RecentOutgoing only
+	Since     time.Time // RecentOutgoing and ListComments
+	MediaID   string    // ListComments only
 }
 
 type key struct {
@@ -52,6 +53,8 @@ type Fake struct {
 	delivered  map[string][]delivery
 	commenters map[string]string // comment_id → ig_user_id
 	nextID     int
+	unsub      map[int64]bool           // accounts SetSubscribed(false) was called for
+	listed     map[int64][]meta.Comment // comments ListComments returns, per account
 }
 
 var _ meta.Meta = (*Fake)(nil)
@@ -62,6 +65,8 @@ func New() *Fake {
 		follows:    map[string]bool{},
 		delivered:  map[string][]delivery{},
 		commenters: map[string]string{},
+		unsub:      map[int64]bool{},
+		listed:     map[int64][]meta.Comment{},
 	}
 }
 
@@ -194,10 +199,37 @@ func (f *Fake) RecentOutgoing(_ context.Context, acct int64, igUserID string, si
 	return texts, nil
 }
 
-func (f *Fake) ListComments(_ context.Context, acct int64, _ string, _ time.Time) ([]meta.Comment, error) {
+// SetSubscribed sets what SubscribedApps reports for acct (default true).
+// Subscribe makes it true again.
+func (f *Fake) SetSubscribed(acct int64, v bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return nil, f.record(Call{Kind: KindListComments, Acct: acct})
+	f.unsub[acct] = !v
+}
+
+// AddComment makes ListComments for acct return c (for c.MediaID, when
+// c.CommentedAt is not before the call's since). It also registers c's
+// commenter, as Commenter does.
+func (f *Fake) AddComment(acct int64, c meta.Comment) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listed[acct] = append(f.listed[acct], c)
+	f.commenters[c.ID] = c.FromID
+}
+
+func (f *Fake) ListComments(_ context.Context, acct int64, mediaID string, since time.Time) ([]meta.Comment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record(Call{Kind: KindListComments, Acct: acct, MediaID: mediaID, Since: since}); err != nil {
+		return nil, err
+	}
+	var out []meta.Comment
+	for _, c := range f.listed[acct] {
+		if c.MediaID == mediaID && !c.CommentedAt.Before(since) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }
 
 func (f *Fake) SubscribedApps(_ context.Context, acct int64) (bool, error) {
@@ -206,11 +238,15 @@ func (f *Fake) SubscribedApps(_ context.Context, acct int64) (bool, error) {
 	if err := f.record(Call{Kind: KindSubscribedApps, Acct: acct}); err != nil {
 		return false, err
 	}
-	return true, nil
+	return !f.unsub[acct], nil
 }
 
 func (f *Fake) Subscribe(_ context.Context, acct int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.record(Call{Kind: KindSubscribe, Acct: acct})
+	if err := f.record(Call{Kind: KindSubscribe, Acct: acct}); err != nil {
+		return err
+	}
+	f.unsub[acct] = false
+	return nil
 }

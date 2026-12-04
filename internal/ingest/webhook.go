@@ -22,6 +22,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/million-chat/mc/internal/clock"
+	"github.com/million-chat/mc/internal/meta"
 )
 
 const maxBody = 8 << 20
@@ -238,17 +239,48 @@ func (h *handler) storeComment(ctx context.Context, tx pgx.Tx, e entry, acctID i
 	if v.ID == "" || v.From.ID == "" || v.Media.ID == "" {
 		return errors.New("comment lacks id, from.id or media.id")
 	}
+	return insertComment(ctx, tx, h.river, acctID, e.ID, v.ID, v.Media.ID, v.Text, value, time.Unix(e.Time, 0).UTC(), now)
+}
+
+// StoreComment is the T1 comment path for a comment that did not arrive by
+// webhook (the backfill, design §8.8): the same insert, the same dedup on
+// comment_id and the same route job as a webhook comment. acct is
+// ig_accounts.id. The payload has the shape T2 reads from a webhook value
+// (id, text, from.id, media.id); Meta's listing has no username. Nothing is
+// queued if the comment was already stored.
+func StoreComment(ctx context.Context, tx pgx.Tx, riv *river.Client[pgx.Tx], acct int64, c meta.Comment, now time.Time) error {
+	if c.ID == "" || c.FromID == "" || c.MediaID == "" {
+		return errors.New("comment lacks id, from.id or media.id")
+	}
+	var igUserID string
+	if err := tx.QueryRow(ctx, `SELECT ig_user_id FROM ig_accounts WHERE id = $1`, acct).Scan(&igUserID); err != nil {
+		return fmt.Errorf("account %d: %w", acct, err)
+	}
+	value, err := json.Marshal(map[string]any{
+		"id": c.ID, "text": c.Text,
+		"from":  map[string]any{"id": c.FromID},
+		"media": map[string]any{"id": c.MediaID},
+	})
+	if err != nil {
+		return err
+	}
+	return insertComment(ctx, tx, riv, acct, igUserID, c.ID, c.MediaID, c.Text, value, c.CommentedAt.UTC(), now)
+}
+
+// insertComment inserts the comment (ON CONFLICT DO NOTHING is the dedup) and,
+// if it is new, queues its route job. payload is the comment's change value.
+func insertComment(ctx context.Context, tx pgx.Tx, riv *river.Client[pgx.Tx], acct int64, igUserID, commentID, mediaID, text string, payload json.RawMessage, commentedAt, now time.Time) error {
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO comments (comment_id, ig_account_id, media_id, text, payload, commented_at, received_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
-		v.ID, acctID, v.Media.ID, v.Text, value, time.Unix(e.Time, 0).UTC(), now)
+		commentID, acct, mediaID, text, payload, commentedAt, now)
 	if err != nil {
 		return fmt.Errorf("insert comment: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	return h.enqueue(ctx, tx, RouteArgs{Source: "comment", CommentID: v.ID, AccountID: e.ID, Entry: value})
+	return enqueue(ctx, tx, riv, RouteArgs{Source: "comment", CommentID: commentID, AccountID: igUserID, Entry: payload})
 }
 
 func (h *handler) storeMessage(ctx context.Context, tx pgx.Tx, accountID string, raw json.RawMessage, now time.Time) error {
@@ -277,11 +309,11 @@ func (h *handler) storeMessage(ctx context.Context, tx pgx.Tx, accountID string,
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	return h.enqueue(ctx, tx, RouteArgs{Source: "message", AccountID: accountID, Entry: raw})
+	return enqueue(ctx, tx, h.river, RouteArgs{Source: "message", AccountID: accountID, Entry: raw})
 }
 
-func (h *handler) enqueue(ctx context.Context, tx pgx.Tx, a RouteArgs) error {
-	if _, err := h.river.InsertTx(ctx, tx, a, nil); err != nil {
+func enqueue(ctx context.Context, tx pgx.Tx, riv *river.Client[pgx.Tx], a RouteArgs) error {
+	if _, err := riv.InsertTx(ctx, tx, a, nil); err != nil {
 		return fmt.Errorf("insert route job: %w", err)
 	}
 	return nil

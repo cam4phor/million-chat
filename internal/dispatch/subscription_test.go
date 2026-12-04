@@ -1,0 +1,177 @@
+package dispatch_test
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/million-chat/mc/internal/engine"
+	"github.com/million-chat/mc/internal/meta"
+	"github.com/million-chat/mc/internal/meta/metafake"
+	"github.com/million-chat/mc/internal/model"
+	"github.com/million-chat/mc/internal/scenario"
+)
+
+func count(t *testing.T, w *scenario.World, sql string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := w.Pool.QueryRow(w.Ctx, sql, args...).Scan(&n); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	return n
+}
+
+func kinds(w *scenario.World, k metafake.CallKind) []metafake.Call {
+	var out []metafake.Call
+	for _, c := range w.Meta.Calls() {
+		if c.Kind == k {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func cmt(id, media, from string, at time.Time) meta.Comment {
+	return meta.Comment{ID: id, MediaID: media, FromID: from, Text: "link", CommentedAt: at}
+}
+
+// TestBackfill_DeadlineFromCommentedAt (Review Focus 5): a backfilled comment
+// keeps Meta's commented_at, so a 6-day-old comment has 12 h left.
+func TestBackfill_DeadlineFromCommentedAt(t *testing.T) {
+	w := scenario.New(t)
+	acct := w.Account("acct")
+	wf, media := w.Reel(acct, scenario.ReelOpts{})
+	old := w.Clock.Now().Add(-144 * time.Hour)
+	w.Meta.AddComment(acct, cmt("old_1", media, "ann", old))
+	// Meta lists a comment only if it is not before since, so the outage
+	// started a week ago.
+	week := w.Clock.Now().Add(-7 * 24 * time.Hour)
+	w.SetLastSubscribedOK(acct, &week)
+	w.Meta.SetSubscribed(acct, false)
+
+	if err := w.CheckSubscriptions(); err != nil {
+		t.Fatal(err)
+	}
+	var got time.Time
+	if err := w.Pool.QueryRow(w.Ctx, `SELECT commented_at FROM comments WHERE comment_id = 'old_1'`).Scan(&got); err != nil || !got.Equal(old) {
+		t.Fatalf("commented_at = %v (err %v), want %v", got, err, old)
+	}
+	run := w.RunOf(wf, "ann")
+	if run.CommentID == nil || *run.CommentID != "old_1" {
+		t.Fatalf("run = %+v, want a run for old_1", run)
+	}
+	if d := engine.Deadline(model.StepGreeting, run, model.Contact{}, got); !d.Equal(w.Clock.Now().Add(12 * time.Hour)) {
+		t.Fatalf("greeting deadline = %v, want now + 12 h = %v", d, w.Clock.Now().Add(12*time.Hour))
+	}
+}
+
+func TestCheck_SubscribedAndRecent_NoBackfill(t *testing.T) {
+	w := scenario.New(t)
+	acct := w.Account("acct")
+	w.Reel(acct, scenario.ReelOpts{})
+	w.Clock.Advance(89 * time.Minute)
+	if err := w.CheckSubscriptions(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(kinds(w, metafake.KindSubscribedApps)); n != 1 {
+		t.Fatalf("subscribed_apps calls = %d, want 1", n)
+	}
+	if n := len(kinds(w, metafake.KindListComments)) + len(kinds(w, metafake.KindSubscribe)); n != 0 {
+		t.Fatalf("unexpected list_comments/subscribe calls: %+v", w.Meta.Calls())
+	}
+	if got := w.LastSubscribedOK(acct); got == nil || !got.Equal(w.Clock.Now()) {
+		t.Fatalf("last_subscribed_ok = %v, want now (a clean check refreshes it)", got)
+	}
+}
+
+func TestCheck_NullLastOK_JustSet(t *testing.T) {
+	w := scenario.New(t)
+	acct := w.Account("acct")
+	w.Reel(acct, scenario.ReelOpts{})
+	w.SetLastSubscribedOK(acct, nil)
+	if err := w.CheckSubscriptions(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(kinds(w, metafake.KindListComments)); n != 0 {
+		t.Fatalf("list_comments calls = %d, want 0", n)
+	}
+	if got := w.LastSubscribedOK(acct); got == nil || !got.Equal(w.Clock.Now()) {
+		t.Fatalf("last_subscribed_ok = %v, want now", got)
+	}
+}
+
+// Backfill lists active and paused workflows' media only, from
+// last_subscribed_ok - 1 h.
+func TestCheck_BackfillMediaAndSince(t *testing.T) {
+	w := scenario.New(t)
+	acct := w.Account("acct")
+	_, active := w.Reel(acct, scenario.ReelOpts{})
+	_, paused := w.Reel(acct, scenario.ReelOpts{Paused: true})
+	wfOff, off := w.Reel(acct, scenario.ReelOpts{})
+	if _, err := w.Pool.Exec(w.Ctx, `UPDATE workflows SET status = 'unpublished' WHERE id = $1`, wfOff); err != nil {
+		t.Fatal(err)
+	}
+	last := w.Clock.Now()
+	w.Clock.Advance(2 * time.Hour)
+	if err := w.CheckSubscriptions(); err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]time.Time{}
+	for _, c := range kinds(w, metafake.KindListComments) {
+		listed[c.MediaID] = c.Since
+	}
+	if len(listed) != 2 || !listed[active].Equal(last.Add(-time.Hour)) || !listed[paused].Equal(last.Add(-time.Hour)) {
+		t.Fatalf("listed = %v, want %s and %s since %v (not %s)", listed, active, paused, last.Add(-time.Hour), off)
+	}
+}
+
+// A failed backfill leaves last_subscribed_ok alone so the next hour retries;
+// the account's transaction rolls back, so the retry stores everything.
+func TestCheck_FailedBackfillRetries(t *testing.T) {
+	w := scenario.New(t)
+	acct := w.Account("acct")
+	_, media := w.Reel(acct, scenario.ReelOpts{})
+	last := w.Clock.Now()
+	w.Clock.Advance(2 * time.Hour)
+	w.Meta.AddComment(acct, cmt("c1", media, "ann", last.Add(time.Minute)))
+	w.Meta.Script(metafake.KindListComments, "", errors.New("boom"))
+
+	if err := w.CheckSubscriptions(); err == nil {
+		t.Fatal("CheckSubscriptions = nil, want the backfill error")
+	}
+	if got := w.LastSubscribedOK(acct); got == nil || !got.Equal(last) {
+		t.Fatalf("last_subscribed_ok = %v, want unchanged %v", got, last)
+	}
+	w.Clock.Advance(time.Hour)
+	if err := w.CheckSubscriptions(); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, w, `SELECT count(*) FROM comments`); n != 1 {
+		t.Fatalf("comments = %d, want 1", n)
+	}
+	if got := w.LastSubscribedOK(acct); got == nil || !got.Equal(w.Clock.Now()) {
+		t.Fatalf("last_subscribed_ok = %v, want now", got)
+	}
+}
+
+// One account's failure does not stop the others.
+func TestCheck_AccountErrorsAreIsolated(t *testing.T) {
+	w := scenario.New(t)
+	a := w.Account("a")
+	b := w.Account("b")
+	w.Meta.SetSubscribed(a, false)
+	w.Meta.SetSubscribed(b, false)
+	w.Meta.Script(metafake.KindSubscribe, "", errors.New("boom")) // first Subscribe fails (account a)
+	w.Clock.Advance(2 * time.Hour)
+	before := w.Clock.Now().Add(-2 * time.Hour)
+
+	if err := w.CheckSubscriptions(); err == nil {
+		t.Fatal("CheckSubscriptions = nil, want a's error")
+	}
+	if got := w.LastSubscribedOK(a); got == nil || !got.Equal(before) {
+		t.Fatalf("a last_subscribed_ok = %v, want unchanged %v", got, before)
+	}
+	if got := w.LastSubscribedOK(b); got == nil || !got.Equal(w.Clock.Now()) {
+		t.Fatalf("b last_subscribed_ok = %v, want now", got)
+	}
+}

@@ -316,6 +316,32 @@ func (w *World) Echo(acct int64, user, text string) {
 	w.workRouteJobs()
 }
 
+// SetLastSubscribedOK sets acct's last_subscribed_ok (nil clears it).
+func (w *World) SetLastSubscribedOK(acct int64, at *time.Time) {
+	w.T.Helper()
+	w.exec(`UPDATE ig_accounts SET last_subscribed_ok = $2 WHERE id = $1`, acct, at)
+}
+
+// LastSubscribedOK returns acct's last_subscribed_ok.
+func (w *World) LastSubscribedOK(acct int64) *time.Time {
+	w.T.Helper()
+	var at *time.Time
+	if err := w.Pool.QueryRow(w.Ctx, `SELECT last_subscribed_ok FROM ig_accounts WHERE id = $1`, acct).Scan(&at); err != nil {
+		w.T.Fatalf("scenario: LastSubscribedOK(%d): %v", acct, err)
+	}
+	return at
+}
+
+// CheckSubscriptions runs the hourly subscription check (dispatch.CheckSubscriptions
+// under its advisory lock), then works the route jobs it queued. It returns
+// the check's error.
+func (w *World) CheckSubscriptions() error {
+	w.T.Helper()
+	err := dispatch.CheckSubscriptions(w.Ctx, w.Pool, w.Clock, w.Meta, w.River)
+	w.workRouteJobs()
+	return err
+}
+
 // StepWorkers is the step-worker count the World's dispatcher shares out
 // (design §3.2 default).
 const StepWorkers = 200

@@ -1,0 +1,115 @@
+package dispatch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+
+	"github.com/million-chat/mc/internal/clock"
+	"github.com/million-chat/mc/internal/ingest"
+	"github.com/million-chat/mc/internal/meta"
+	"github.com/million-chat/mc/internal/store"
+)
+
+// LockSubscription is the advisory lock kind of the subscription check.
+const LockSubscription = "subscription"
+
+const (
+	// backfillAfter: a last_subscribed_ok older than this means the previous
+	// hourly check did not see the account subscribed (or its backfill failed).
+	backfillAfter = 90 * time.Minute
+	// backfillLead: Meta unsubscribes after 1 h of webhook failures, so the
+	// gap may have begun that long before last_subscribed_ok.
+	backfillLead = time.Hour
+)
+
+// CheckSubscriptions is the hourly check of design §8.8, one replica at a
+// time. For each account it resubscribes if the app dropped, backfills the
+// comments of the gap through ingest.StoreComment, and records
+// last_subscribed_ok. Each account has its own transaction and its errors are
+// joined, not fatal to the others. The app-level webhook subscription is not
+// read (open in design §12.2, not in meta.Meta).
+func CheckSubscriptions(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, m meta.Meta, riv *river.Client[pgx.Tx]) error {
+	var errs []error
+	_, err := WithAdvisoryLock(ctx, pool, LockSubscription, func(tx pgx.Tx) error {
+		ids, err := accountIDs(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := store.InTx(ctx, pool, func(atx pgx.Tx) error {
+				return checkAccount(ctx, atx, clk, m, riv, id)
+			}); err != nil {
+				slog.Error("subscription: account check failed", "account", id, "err", err)
+				errs = append(errs, fmt.Errorf("account %d: %w", id, err))
+			}
+		}
+		return nil
+	})
+	return errors.Join(append(errs, err)...)
+}
+
+func accountIDs(ctx context.Context, tx pgx.Tx) ([]int64, error) {
+	rows, err := tx.Query(ctx, `SELECT id FROM ig_accounts WHERE status = 'active' ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+func checkAccount(ctx context.Context, tx pgx.Tx, clk clock.Clock, m meta.Meta, riv *river.Client[pgx.Tx], acct int64) error {
+	now := clk.Now()
+	var last *time.Time
+	if err := tx.QueryRow(ctx, `SELECT last_subscribed_ok FROM ig_accounts WHERE id = $1`, acct).Scan(&last); err != nil {
+		return err
+	}
+	subscribed, err := m.SubscribedApps(ctx, acct)
+	if err != nil {
+		return fmt.Errorf("subscribed_apps: %w", err)
+	}
+	if !subscribed {
+		if err := m.Subscribe(ctx, acct); err != nil {
+			return fmt.Errorf("subscribe: %w", err)
+		}
+	}
+	if last != nil && last.Before(now.Add(-backfillAfter)) {
+		if err := backfill(ctx, tx, m, riv, acct, last.Add(-backfillLead), now); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE ig_accounts SET last_subscribed_ok = $2 WHERE id = $1`, acct, now)
+	return err
+}
+
+// backfill stores the comments Meta lists since for every active or paused
+// workflow's media. A failure rolls back the account's transaction, so the
+// next check retries it whole.
+func backfill(ctx context.Context, tx pgx.Tx, m meta.Meta, riv *river.Client[pgx.Tx], acct int64, since, now time.Time) error {
+	rows, err := tx.Query(ctx, `SELECT media_id FROM workflows
+		WHERE ig_account_id = $1 AND status IN ('active', 'paused') ORDER BY id`, acct)
+	if err != nil {
+		return err
+	}
+	media, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, mediaID := range media {
+		comments, err := m.ListComments(ctx, acct, mediaID, since)
+		if err != nil {
+			return fmt.Errorf("list_comments %s: %w", mediaID, err)
+		}
+		for _, c := range comments {
+			if err := ingest.StoreComment(ctx, tx, riv, acct, c, now); err != nil {
+				return fmt.Errorf("store comment %s: %w", c.ID, err)
+			}
+		}
+	}
+	return nil
+}
