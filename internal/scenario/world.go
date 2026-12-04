@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 
 	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/engine"
+	"github.com/million-chat/mc/internal/ingest"
 	"github.com/million-chat/mc/internal/meta/metafake"
 	"github.com/million-chat/mc/internal/model"
 	"github.com/million-chat/mc/internal/store/storetest"
@@ -34,7 +38,13 @@ type World struct {
 	Meta  *metafake.Fake
 	River *river.Client[pgx.Tx] // insert-only: no queues, no workers
 
-	reels int // media id counter
+	Handler     http.Handler // T1, the webhook handler
+	AppSecret   []byte
+	VerifyToken string
+
+	reels    int // media id counter
+	comments int // comment id counter
+	mids     int // message id counter
 }
 
 // ReelOpts configures one workflow. Empty Keywords means any comment matches
@@ -54,14 +64,69 @@ func New(t *testing.T) *World {
 	if err != nil {
 		t.Fatalf("scenario: river client: %v", err)
 	}
+	clk := clock.NewFake(Start)
+	cfg := ingest.Config{AppSecret: []byte("test-app-secret"), VerifyToken: "test-verify-token"}
 	return &World{
-		T:     t,
-		Ctx:   t.Context(),
-		Pool:  pool,
-		Clock: clock.NewFake(Start),
-		Meta:  metafake.New(),
-		River: riv,
+		T:           t,
+		Ctx:         t.Context(),
+		Pool:        pool,
+		Clock:       clk,
+		Meta:        metafake.New(),
+		River:       riv,
+		Handler:     ingest.NewHandler(cfg, pool, clk, riv),
+		AppSecret:   cfg.AppSecret,
+		VerifyToken: cfg.VerifyToken,
 	}
+}
+
+// Sign returns the X-Hub-Signature-256 header value for body.
+func (w *World) Sign(body string) string {
+	return ingest.Sign(w.AppSecret, []byte(body))
+}
+
+// post signs body and POSTs it to the webhook handler; it must answer 200.
+func (w *World) post(body string) {
+	w.T.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/webhook", strings.NewReader(body))
+	req.Header.Set("X-Hub-Signature-256", w.Sign(body))
+	rec := httptest.NewRecorder()
+	w.Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		w.T.Fatalf("scenario: webhook answered %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func (w *World) igUserID(acct int64) string {
+	w.T.Helper()
+	var id string
+	if err := w.Pool.QueryRow(w.Ctx, `SELECT ig_user_id FROM ig_accounts WHERE id = $1`, acct).Scan(&id); err != nil {
+		w.T.Fatalf("scenario: account %d: %v", acct, err)
+	}
+	return id
+}
+
+// workRouteJobs runs queued route jobs (T2). Task 6 fills it in; until then
+// webhooks are stored and their route jobs stay queued.
+func (w *World) workRouteJobs() {}
+
+func mustJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// messaging posts one messaging item for the account.
+func (w *World) messaging(acct int64, item map[string]any) {
+	w.T.Helper()
+	w.post(mustJSON(map[string]any{
+		"object": "instagram",
+		"entry": []any{map[string]any{
+			"id": w.igUserID(acct), "time": w.Clock.Now().Unix(),
+			"messaging": []any{item},
+		}},
+	}))
 }
 
 func (w *World) exec(sql string, args ...any) {
@@ -146,22 +211,65 @@ func (w *World) Reel(acct int64, o ReelOpts) (workflowID int64, mediaID string) 
 }
 
 // Comment sends a signed comment webhook through T1, then works route jobs.
+// It tells the fake Meta who wrote the comment and returns a new comment id.
 func (w *World) Comment(acct int64, mediaID, user, text string) (commentID string) {
 	w.T.Helper()
-	w.T.Fatalf("not wired: Task 5")
-	return ""
+	w.comments++
+	commentID = fmt.Sprintf("comment_%d", w.comments)
+	w.Meta.Commenter(commentID, user)
+	w.post(mustJSON(map[string]any{
+		"object": "instagram",
+		"entry": []any{map[string]any{
+			"id": w.igUserID(acct), "time": w.Clock.Now().Unix(),
+			"changes": []any{map[string]any{
+				"field": "comments",
+				"value": map[string]any{
+					"id": commentID, "text": text,
+					"from":  map[string]any{"id": user, "username": user},
+					"media": map[string]any{"id": mediaID},
+				},
+			}},
+		}},
+	}))
+	w.workRouteJobs()
+	return commentID
 }
 
 // Tap sends a signed postback webhook (a button tap) through T1.
 func (w *World) Tap(acct int64, user, payload string) {
 	w.T.Helper()
-	w.T.Fatalf("not wired: Task 5")
+	w.mids++
+	w.messaging(acct, map[string]any{
+		"sender": map[string]any{"id": user}, "recipient": map[string]any{"id": w.igUserID(acct)},
+		"timestamp": w.Clock.Now().UnixMilli(),
+		"postback":  map[string]any{"mid": fmt.Sprintf("mid_%d", w.mids), "payload": payload, "title": "tap"},
+	})
+	w.workRouteJobs()
 }
 
 // DM sends a signed message webhook through T1.
 func (w *World) DM(acct int64, user, text string) {
 	w.T.Helper()
-	w.T.Fatalf("not wired: Task 5")
+	w.mids++
+	w.messaging(acct, map[string]any{
+		"sender": map[string]any{"id": user}, "recipient": map[string]any{"id": w.igUserID(acct)},
+		"timestamp": w.Clock.Now().UnixMilli(),
+		"message":   map[string]any{"mid": fmt.Sprintf("mid_%d", w.mids), "text": text},
+	})
+	w.workRouteJobs()
+}
+
+// Echo sends the webhook Meta delivers for a message the account itself sent
+// to user (is_echo): sender is the account, recipient the user.
+func (w *World) Echo(acct int64, user, text string) {
+	w.T.Helper()
+	w.mids++
+	w.messaging(acct, map[string]any{
+		"sender": map[string]any{"id": w.igUserID(acct)}, "recipient": map[string]any{"id": user},
+		"timestamp": w.Clock.Now().UnixMilli(),
+		"message":   map[string]any{"mid": fmt.Sprintf("mid_%d", w.mids), "text": text, "is_echo": true},
+	})
+	w.workRouteJobs()
 }
 
 // Tick runs a dispatcher tick, then works every released step job, then
