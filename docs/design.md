@@ -620,4 +620,5 @@ Answered before the build where possible, and at the latest in the first deploy:
 | 4 Dec 2026 | `ig_accounts.username`, `picture_url`, `connected_at`: the account picker and queue view show who is connected and since when |
 | 4 Dec 2026 | `workflows.status` also allows `draft` (R56): `POST /api/workflows` creates a draft with `published_at` NULL; publish moves draft, paused or active to active. The router treats draft like unpublished (`no_workflow`); pause, resume and unpublish on a draft answer 409 |
 
+| 4 Dec 2026 | A restart refreshes the run's `steps` copy from the workflow's current `live_steps` (R60): T2 restarting a Failed or Expired run on a new comment, and `advance` row 4 starting a new attempt from a DM keyword. A restart is a new run for the person. Runs in progress and replays keep their own copy (§4.1 item 6) |
 | 4 Dec 2026 | Publishing an `unpublished` workflow is allowed (R57): it becomes active, and its runs Expired by `unpublish` become Expired by `deadline` so a later comment restarts them (S39). The editor's shared-DM-keyword warning lists only active and paused workflows, the ones a DM can pick (R59) |

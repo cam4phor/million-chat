@@ -1,6 +1,7 @@
 package scenario
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -53,5 +54,9 @@ func TestS39_Republish(t *testing.T) {
 		after.Step != model.StepGreeting || after.State != model.StateQueued || after.ExpiredBy != "" ||
 		!after.CreatedAt.Equal(restartAt) {
 		t.Fatalf("run = %+v, want restarted on the greeting", after)
+	}
+	// R60: the restart took the republished steps, not the run's old copy.
+	if len(after.Steps) != 2 || after.Steps[1].Kind != "link" || !strings.Contains(string(after.Steps[1].Config), "https://shop.example/a") {
+		t.Fatalf("restarted run steps = %+v, want the republished greeting and link", after.Steps)
 	}
 }

@@ -178,9 +178,16 @@ func (w *RouteWorker) repeat(ctx context.Context, tx pgx.Tx, now time.Time, comm
 		if sent {
 			return w.setOutcome(ctx, tx, commentID, "repeat")
 		}
-		first, ok := engine.FirstStep(r.Steps)
+		live, err := engine.LiveSteps(ctx, tx, r.WorkflowID) // R60
+		if err != nil {
+			return err
+		}
+		first, ok := engine.FirstStep(live)
 		if !ok {
 			return fmt.Errorf("route: run %d has no steps", r.ID)
+		}
+		if err := engine.SetSteps(ctx, tx, r, live); err != nil {
+			return err
 		}
 		// R45: the restarted greeting may be re-sent once again.
 		if _, err := tx.Exec(ctx, `UPDATE runs SET comment_id = $2, attempt = attempt + 1, expired_by = '',

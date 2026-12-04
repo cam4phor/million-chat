@@ -69,7 +69,14 @@ func Advance(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, ev E
 			if err != nil {
 				return false, err
 			}
-			if _, hasStep := AfterGreeting(r.Steps); !sent && hasStep {
+			live, err := LiveSteps(ctx, tx, r.WorkflowID) // R60
+			if err != nil {
+				return false, err
+			}
+			if _, hasStep := AfterGreeting(live); !sent && hasStep {
+				if err := SetSteps(ctx, tx, r, live); err != nil {
+					return false, err
+				}
 				if err := newAttempt(ctx, tx, r, &now); err != nil {
 					return false, err
 				}
@@ -128,6 +135,26 @@ func recordSent(ctx context.Context, tx pgx.Tx, r *model.Run, now time.Time) err
 		WHERE run_steps.state <> 'sent'`, r.ID, r.Step, r.Attempt, now); err != nil {
 		return fmt.Errorf("advance: record %s sent for run %d: %w", r.Step, r.ID, err)
 	}
+	return nil
+}
+
+// LiveSteps returns the workflow's current live steps.
+func LiveSteps(ctx context.Context, tx pgx.Tx, workflowID int64) ([]model.StepSpec, error) {
+	var steps []model.StepSpec
+	if err := tx.QueryRow(ctx, `SELECT live_steps FROM workflows WHERE id = $1`, workflowID).Scan(&steps); err != nil {
+		return nil, fmt.Errorf("advance: live steps of workflow %d: %w", workflowID, err)
+	}
+	return steps, nil
+}
+
+// SetSteps gives the run a fresh copy of steps (R60). A restart of a Failed or
+// Expired run is a new run for the person, so it takes the workflow's current
+// live steps; runs in progress keep their own copy (§4.1 item 6).
+func SetSteps(ctx context.Context, tx pgx.Tx, r *model.Run, steps []model.StepSpec) error {
+	if _, err := tx.Exec(ctx, `UPDATE runs SET steps = $2 WHERE id = $1`, r.ID, steps); err != nil {
+		return fmt.Errorf("advance: refresh steps of run %d: %w", r.ID, err)
+	}
+	r.Steps = steps
 	return nil
 }
 
