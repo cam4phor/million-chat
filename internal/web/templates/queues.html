@@ -1,0 +1,25 @@
+{{define "content"}}
+<h1>Queue</h1>
+{{range .Data}}
+<section class="card">
+  <h2>{{.Username}}</h2>
+  <dl class="facts">
+    <dt>Backlog</dt><dd>{{.Backlog}} waiting</dd>
+    <dt>Estimated wait</dt><dd>{{.Wait}}</dd>
+    <dt>Greeting rate</dt><dd>{{printf "%.0f" .GreetingRatePerHour}} per hour (ceiling {{printf "%.0f" .CeilingPerHour}})</dd>
+    <dt>Last throttle</dt><dd>{{if .LastThrottleAt}}{{.LastThrottleAt.Format "2 Jan 2006 15:04"}}{{else}}none{{end}}</dd>
+    <dt>Sent in the last hour</dt><dd>{{.SentLastHour}}</dd>
+    <dt>Token expires</dt><dd>{{if .TokenExpiresAt}}{{.TokenExpiresAt.Format "2 Jan 2006"}}{{else}}not connected{{end}}</dd>
+    <dt>Webhook</dt><dd>{{if .WebhookOK}}receiving{{else}}not heard recently{{end}}</dd>
+    {{if .PausedUntil}}<dt>Paused until</dt><dd>{{.PausedUntil.Format "2 Jan 2006 15:04"}}</dd>{{end}}
+  </dl>
+  {{if .DMFallbackSuggested}}
+  <p class="notice">Didn't get the link? DM me {{.FallbackKW}}</p>
+  <p class="hint">Put this line in your reel's caption or pinned comment: the wait is over a day.
+  {{if .NoDMKeyword}}You have no DM keyword yet; set a DM keyword on a workflow so people can ask for the link by DM.{{end}}</p>
+  {{end}}
+</section>
+{{else}}
+<p class="empty-note">No Instagram account is connected yet.</p>
+{{end}}
+{{end}}

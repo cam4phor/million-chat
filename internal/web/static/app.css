@@ -87,3 +87,16 @@ legend { font-weight: 600; padding: 0 0.25rem; }
 .problem { margin: 0.25rem 0 0; color: var(--error); }
 .has-problem { border-left: 4px solid var(--error); padding-left: 0.75rem !important; }
 .empty-note { color: var(--muted); }
+
+/* Ledger, queue and settings */
+.nav { display: flex; gap: 1rem; }
+.ledger, .steps { list-style: none; padding: 0; margin: 0; }
+.ledger-row { margin-bottom: 0.75rem; }
+.steps { margin: 0.5rem 0; font-size: 0.9rem; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }
+.notice { background: #fdecc8; color: #7a4b00; padding: 0.5rem 0.75rem; border-radius: 6px; }
+.account-settings { border-top: 1px solid var(--line); padding-top: 0.75rem; margin-top: 0.75rem; }
+.status-Failed, .status-Expired { background: #f3d9d7; color: #7a1b14; }
+.status-Done { background: #d6f0dc; color: #14532d; }

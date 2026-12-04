@@ -14,7 +14,8 @@
     <p class="caption">{{.Excerpt}}</p>
     {{if .WorkflowID}}
     <p><span class="badge status-{{.Status}}">{{.Status}}</span>
-       <a href="/workflows/{{.WorkflowID}}/edit">Edit workflow</a></p>
+       <a href="/workflows/{{.WorkflowID}}/edit">Edit workflow</a>
+       <a href="/workflows/{{.WorkflowID}}/ledger">Ledger</a></p>
     {{else}}
     <form method="post" action="/accounts/{{$.Data.AccountID}}/workflows">
       <input type="hidden" name="csrf" value="{{$.CSRF}}">

@@ -755,3 +755,64 @@ func (svc *Service) Queues(ctx context.Context, ws int64) ([]Queue, error) {
 	}
 	return out, nil
 }
+
+// Greeting ceiling bounds, per hour (rate_buckets.rate and ceiling are per hour).
+const (
+	minGreetingCeiling = 100
+	maxGreetingCeiling = 750
+)
+
+// SetGreetingCeiling saves the account's greeting ceiling (the private_reply
+// bucket). A current rate above the new ceiling is lowered to it in the same
+// statement; a lower rate is never raised. An account outside workspace ws is
+// ErrNotFound.
+func (svc *Service) SetGreetingCeiling(ctx context.Context, ws, acct int64, ceiling int) error {
+	if ceiling < minGreetingCeiling || ceiling > maxGreetingCeiling {
+		return BadInputError{"The greeting ceiling must be between 100 and 750 per hour."}
+	}
+	if err := svc.accountInWorkspace(ctx, ws, acct); err != nil {
+		return err
+	}
+	if _, err := svc.d.Pool.Exec(ctx, `UPDATE rate_buckets SET ceiling = $2, rate = LEAST(rate, $2)
+		WHERE ig_account_id = $1 AND limit_kind = 'private_reply'`, acct, float64(ceiling)); err != nil {
+		return fmt.Errorf("web: set ceiling: %w", err)
+	}
+	return nil
+}
+
+// ReplayableRuns says which of the runs Replay would accept now (the
+// engine's rule), for showing the Replay button.
+func (svc *Service) ReplayableRuns(ctx context.Context, runs []LedgerRun) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	for _, r := range runs {
+		if r.State != "Failed" && r.State != "Expired" {
+			continue
+		}
+		ok, err := engine.CanReplay(ctx, svc.d.Pool, r.RunID)
+		if err != nil {
+			return nil, err
+		}
+		out[r.RunID] = ok
+	}
+	return out, nil
+}
+
+// DMKeywords maps each of the workspace's accounts to the DM keyword of its
+// busiest active workflow (most runs), for the DM fallback text; accounts
+// with no DM keyword are left out.
+func (svc *Service) DMKeywords(ctx context.Context, ws int64) (map[int64]string, error) {
+	rows, err := svc.d.Pool.Query(ctx, `SELECT DISTINCT ON (w.ig_account_id) w.ig_account_id, w.dm_keyword
+		FROM workflows w JOIN ig_accounts a ON a.id = w.ig_account_id
+		WHERE a.workspace_id = $1 AND w.status = 'active' AND w.dm_keyword <> ''
+		ORDER BY w.ig_account_id, (SELECT count(*) FROM runs r WHERE r.workflow_id = w.id) DESC, w.id`, ws)
+	if err != nil {
+		return nil, fmt.Errorf("web: dm keywords: %w", err)
+	}
+	out := map[int64]string{}
+	var acct int64
+	var kw string
+	if _, err := pgx.ForEachRow(rows, []any{&acct, &kw}, func() error { out[acct] = kw; return nil }); err != nil {
+		return nil, fmt.Errorf("web: dm keywords: %w", err)
+	}
+	return out, nil
+}

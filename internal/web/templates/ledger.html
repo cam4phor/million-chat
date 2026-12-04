@@ -1,0 +1,46 @@
+{{define "content"}}
+{{with .Data}}
+<p class="crumbs"><a href="/">Accounts</a> / <a href="/workflows/{{.WorkflowID}}/edit">Workflow</a> / {{if .Contact}}Test run{{else}}Ledger{{end}}</p>
+<h1>{{if .Contact}}Test run{{if .ContactTxt}}: {{.ContactTxt}}{{end}}{{else}}Ledger{{end}}</h1>
+{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{with .Data}}
+{{if .Contact}}
+<p><a href="/workflows/{{.WorkflowID}}/ledger">Show every commenter</a></p>
+{{if .ResetRunID}}
+<form method="post" action="/runs/{{.ResetRunID}}/reset" class="inline">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="test_run" value="1">
+  <button type="submit" class="danger">Reset test commenter</button>
+</form>
+<p class="hint">Reset forgets this commenter's run so the same account can comment again.</p>
+{{end}}
+{{end}}
+<ul class="ledger">
+  {{range .Rows}}
+  <li class="card ledger-row">
+    <p><strong>{{if .Username}}{{.Username}}{{else}}unknown{{end}}</strong>
+       <span class="badge outcome-{{.Outcome}}">{{.Outcome}}</span>
+       {{if .State}}<span class="badge status-{{.State}}">{{.State}}</span>{{end}}</p>
+    {{if .Text}}<p class="caption">{{.Text}}</p>{{end}}
+    {{if not .At.IsZero}}<p class="hint">{{.At.Format "2 Jan 2006 15:04"}}</p>{{end}}
+    {{if .Steps}}
+    <ul class="steps">
+      {{range .Steps}}<li>{{.Name}}: {{.State}}</li>{{end}}
+    </ul>
+    {{end}}
+    {{if .Place}}<p>Place in line: {{.Place}}{{if .Wait}} &middot; Estimated wait: {{.Wait}}{{end}}</p>{{end}}
+    {{if .CanReplay}}
+    <form method="post" action="/runs/{{.RunID}}/replay" class="inline">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      {{if $.Data.Contact}}<input type="hidden" name="test_run" value="1">{{end}}
+      <button type="submit" class="secondary">Replay</button>
+    </form>
+    {{end}}
+  </li>
+  {{else}}
+  <li class="empty-note">No comments yet.</li>
+  {{end}}
+</ul>
+{{end}}
+{{end}}

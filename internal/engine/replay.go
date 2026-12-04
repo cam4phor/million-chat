@@ -44,24 +44,17 @@ func Replay(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, runID int6
 		if err != nil {
 			return fmt.Errorf("replay: run %d: %w", runID, err)
 		}
-		if r.State != model.StateFailed && !(r.State == model.StateExpired && r.ExpiredBy == "deadline") {
-			return ErrNotReplayable
-		}
 		var status string
 		if err := tx.QueryRow(ctx, `SELECT status FROM workflows WHERE id = $1 FOR SHARE`, r.WorkflowID).Scan(&status); err != nil {
 			return fmt.Errorf("replay: workflow %d: %w", r.WorkflowID, err)
 		}
-		if status != "active" && status != "paused" {
-			return ErrNotReplayable
-		}
-
 		latest, err := latestRows(ctx, tx, r.ID)
 		if err != nil {
 			return err
 		}
-		step := replayStep(r, latest)
-		if latest[step] == "sent" {
-			return ErrNotReplayable
+		step, err := replayTarget(r, status, latest)
+		if err != nil {
+			return err
 		}
 		now := clk.Now()
 		if err := newAttempt(ctx, tx, r, &now); err != nil {
@@ -69,6 +62,44 @@ func Replay(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, runID int6
 		}
 		return Enqueue(ctx, tx, clk, r, step)
 	})
+}
+
+// replayTarget is the one place that decides whether a run may be replayed
+// and at which step: ErrNotReplayable unless it is Failed or Expired by its
+// deadline, its workflow is live, and the step to retry was not sent.
+func replayTarget(r *model.Run, workflowStatus string, latest map[model.Step]string) (model.Step, error) {
+	if r.State != model.StateFailed && !(r.State == model.StateExpired && r.ExpiredBy == "deadline") {
+		return "", ErrNotReplayable
+	}
+	if workflowStatus != "active" && workflowStatus != "paused" {
+		return "", ErrNotReplayable
+	}
+	step := replayStep(r, latest)
+	if latest[step] == "sent" {
+		return "", ErrNotReplayable
+	}
+	return step, nil
+}
+
+// CanReplay reports whether Replay would accept the run now (a read without
+// locks, for showing the Replay button); false for an unknown run.
+func CanReplay(ctx context.Context, pool *pgxpool.Pool, runID int64) (bool, error) {
+	r := model.Run{ID: runID}
+	var status string
+	err := pool.QueryRow(ctx, `SELECT r.state, r.expired_by, r.step, r.steps, w.status FROM runs r JOIN workflows w ON w.id = r.workflow_id
+		WHERE r.id = $1`, runID).Scan(&r.State, &r.ExpiredBy, &r.Step, &r.Steps, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("can replay: run %d: %w", runID, err)
+	}
+	latest, err := latestRows(ctx, pool, runID)
+	if err != nil {
+		return false, err
+	}
+	_, err = replayTarget(&r, status, latest)
+	return err == nil, nil
 }
 
 // replayStep is the step a replay starts at: for a Failed run the first step
@@ -103,7 +134,9 @@ func expand(kind string) []model.Step {
 
 // latestRows maps each step of the run to the state of its latest run_steps
 // row (highest attempt).
-func latestRows(ctx context.Context, tx pgx.Tx, runID int64) (map[model.Step]string, error) {
+func latestRows(ctx context.Context, tx interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, runID int64) (map[model.Step]string, error) {
 	rows, err := tx.Query(ctx, `SELECT DISTINCT ON (step) step, state FROM run_steps
 		WHERE run_id = $1 ORDER BY step, attempt DESC`, runID)
 	if err != nil {

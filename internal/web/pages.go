@@ -55,6 +55,7 @@ func (svc *Service) WorkflowStatuses(ctx context.Context, ws int64, ids []int64)
 
 // registerPages adds the UI routes; AdminHandler calls it.
 func (s *server) registerPages(mux *http.ServeMux) {
+	s.registerLedgerPages(mux)
 	mux.Handle("GET /{$}", s.page(http.HandlerFunc(s.home)))
 	mux.Handle("GET /accounts/{id}/reels", s.page(http.HandlerFunc(s.reelsPage)))
 	mux.Handle("POST /accounts/{id}/workflows", s.page(http.HandlerFunc(s.setUpWorkflow)))
