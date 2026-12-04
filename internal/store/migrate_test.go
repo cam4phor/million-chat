@@ -3,74 +3,14 @@ package store_test
 import (
 	"context"
 	"errors"
-	"fmt"
-	"math/rand"
-	"os"
-	"strings"
 	"testing"
-	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/million-chat/mc/internal/store"
+	"github.com/million-chat/mc/internal/store/storetest"
 )
-
-const defaultTestURL = "postgres://mc:mc@localhost:54329/mc?sslmode=disable"
-
-func baseURL() string {
-	if u := os.Getenv("TEST_DATABASE_URL"); u != "" {
-		return u
-	}
-	return defaultTestURL
-}
-
-// newTestPool creates a uniquely named database from the base connection,
-// opens a pool on it, and drops both in t.Cleanup.
-func newTestPool(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	ctx := context.Background()
-	admin, err := pgx.Connect(ctx, baseURL())
-	if err != nil {
-		t.Fatalf("connect base database: %v", err)
-	}
-	defer admin.Close(ctx)
-
-	name := fmt.Sprintf("mc_test_%d_%d", time.Now().UnixNano(), rand.Intn(1_000_000))
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatalf("create database: %v", err)
-	}
-
-	pool, err := store.Open(ctx, withDatabase(name))
-	if err != nil {
-		t.Fatalf("open test database: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		c, err := pgx.Connect(context.Background(), baseURL())
-		if err != nil {
-			t.Errorf("cleanup connect: %v", err)
-			return
-		}
-		defer c.Close(context.Background())
-		if _, err := c.Exec(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
-			t.Errorf("drop database: %v", err)
-		}
-	})
-	return pool
-}
-
-// withDatabase swaps the database name in the base URL.
-func withDatabase(name string) string {
-	u := baseURL()
-	q := ""
-	if i := strings.Index(u, "?"); i >= 0 {
-		q = u[i:]
-		u = u[:i]
-	}
-	return u[:strings.LastIndex(u, "/")+1] + name + q
-}
 
 func mustExec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
 	t.Helper()
@@ -86,7 +26,7 @@ func isUniqueViolation(err error) bool {
 
 func TestMigrate_CreatesSchema(t *testing.T) {
 	ctx := context.Background()
-	pool := newTestPool(t)
+	pool := storetest.FreshDB(t)
 
 	for i := 0; i < 2; i++ {
 		if err := store.Migrate(ctx, pool); err != nil {
@@ -151,7 +91,7 @@ func TestMigrate_CreatesSchema(t *testing.T) {
 
 func TestMigrate_DeletingContactRemovesItsData(t *testing.T) {
 	ctx := context.Background()
-	pool := newTestPool(t)
+	pool := storetest.FreshDB(t)
 	if err := store.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
