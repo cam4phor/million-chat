@@ -3,8 +3,6 @@ package actions
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"unicode/utf8"
 
 	"github.com/million-chat/mc/internal/meta"
 	"github.com/million-chat/mc/internal/model"
@@ -22,13 +20,13 @@ type greeting struct{ base }
 
 func (greeting) Validate(cfg json.RawMessage) error {
 	var c greetingConfig
-	if err := decode(cfg, &c); err != nil {
+	if err := decodeForValidate(cfg, &c); err != nil {
 		return err
 	}
-	if n := utf8.RuneCountInString(c.Text); n > MaxGreetingChars {
-		return fmt.Errorf("actions: greeting is %d characters, the limit is %d", n, MaxGreetingChars)
+	if err := checkText("greeting text", c.Text, MaxGreetingChars); err != nil {
+		return err
 	}
-	return nil
+	return checkText("button title", c.ButtonTitle, MaxButtonTitleChars)
 }
 
 // Run sends a DM with no button when the window is open (limit_kind send_api),

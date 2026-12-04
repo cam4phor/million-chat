@@ -33,6 +33,22 @@ func TestRoute_NoWorkflow(t *testing.T) {
 	}
 }
 
+// R56: a draft workflow (created by the API, never published) is treated
+// exactly like an unpublished one, even if its live steps are filled in.
+func TestRoute_DraftWorkflow(t *testing.T) {
+	w := New(t)
+	acct := w.Account("creator")
+	_, media := w.Reel(acct, ReelOpts{})
+	w.exec(`UPDATE workflows SET status = 'draft', published_at = NULL WHERE media_id = $1`, media)
+	c := w.Comment(acct, media, "ann", "link")
+	if got := w.Outcome(c); got != "no_workflow" {
+		t.Fatalf("draft: outcome = %q, want no_workflow", got)
+	}
+	if n := w.RunCount(); n != 0 {
+		t.Fatalf("runs = %d, want 0", n)
+	}
+}
+
 func TestRoute_NoKeywordAndMatched(t *testing.T) {
 	w := New(t)
 	acct := w.Account("creator")

@@ -88,6 +88,7 @@ func AdminHandler(d Deps) http.Handler {
 	mux.Handle("GET /auth/instagram/start", s.page(http.HandlerFunc(s.connectStart)))
 	mux.Handle("GET /auth/instagram/callback", s.page(http.HandlerFunc(s.connectCallback)))
 	mux.Handle("POST /api/accounts/{id}/disconnect", s.api(http.HandlerFunc(s.disconnect)))
+	s.registerAPI(mux)
 
 	mux.Handle("GET /{$}", s.page(http.HandlerFunc(s.home)))
 

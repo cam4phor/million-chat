@@ -200,3 +200,58 @@ func TestValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestValidate_Messages(t *testing.T) {
+	s := actions.New(metafake.New())
+	cases := []struct {
+		name string
+		step model.Step
+		cfg  string
+		want string // "" = valid
+	}{
+		{"greeting ok", model.StepGreeting, `{"text":"Hi","button_title":"Send it"}`, ""},
+		{"greeting no text", model.StepGreeting, `{"text":"","button_title":"Send it"}`, "greeting text is required"},
+		{"greeting long text", model.StepGreeting, `{"text":"` + strings.Repeat("a", 1001) + `","button_title":"b"}`, "greeting text is at most 1000 characters"},
+		{"greeting no button", model.StepGreeting, `{"text":"Hi","button_title":""}`, "button title is required"},
+		{"greeting long button", model.StepGreeting, `{"text":"Hi","button_title":"` + strings.Repeat("b", 21) + `"}`, "button title is at most 20 characters"},
+		{"greeting 20 runes", model.StepGreeting, `{"text":"Hi","button_title":"` + strings.Repeat("é", 20) + `"}`, ""},
+		{"greeting unreadable", model.StepGreeting, `[1]`, "settings for this step are unreadable"},
+		{"link ok", model.StepLink, `{"text":"Here","url":"https://a.test/x?y=1"}`, ""},
+		{"link empty", model.StepLink, `{"text":"Here","url":""}`, "link must start with https://"},
+		{"link http", model.StepLink, `{"text":"Here","url":"http://a.test"}`, "link must start with https://"},
+		{"link relative", model.StepLink, `{"text":"Here","url":"/a"}`, "link must start with https://"},
+		{"link no host", model.StepLink, `{"text":"Here","url":"https://"}`, "link must start with https://"},
+		{"link with space", model.StepLink, `{"text":"Here","url":"https://a.test/a b"}`, "link must start with https://"},
+		{"follow ok", model.StepFollowAsk, `{"ask_text":"Follow me first","done_title":"Done"}`, ""},
+		{"follow no ask", model.StepFollowAsk, `{"ask_text":"","done_title":"Done"}`, "follow request text is required"},
+		{"follow no button", model.StepFollowAsk, `{"ask_text":"Follow","done_title":""}`, "done button title is required"},
+		{"follow long button", model.StepFollowAsk, `{"ask_text":"Follow","done_title":"` + strings.Repeat("b", 21) + `"}`, "done button title is at most 20 characters"},
+		{"follow check same config", model.StepFollowCheck, `{"ask_text":"","done_title":"Done"}`, "follow request text is required"},
+		{"reply ok", model.StepPublicReply, `{"text":"Sent you a DM"}`, ""},
+		{"reply empty", model.StepPublicReply, `{"text":" "}`, "reply text is required"},
+		{"reply long", model.StepPublicReply, `{"text":"` + strings.Repeat("a", 2201) + `"}`, "reply text is at most 2200 characters"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := s.ForStep(c.step).Validate(cfg(c.cfg))
+			switch {
+			case c.want == "" && err != nil:
+				t.Fatalf("unexpected error %v", err)
+			case c.want != "" && (err == nil || err.Error() != c.want):
+				t.Fatalf("error = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestForKind(t *testing.T) {
+	s := actions.New(metafake.New())
+	for _, k := range []string{"public_reply", "greeting", "follow_gate", "link"} {
+		if _, ok := s.ForKind(k); !ok {
+			t.Errorf("ForKind(%q) not found", k)
+		}
+	}
+	if _, ok := s.ForKind("delivery_check"); ok {
+		t.Error("ForKind(delivery_check) found: it is not a step the user adds")
+	}
+}

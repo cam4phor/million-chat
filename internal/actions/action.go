@@ -3,7 +3,10 @@ package actions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/meta"
@@ -44,6 +47,22 @@ func (s *Set) ForStep(step model.Step) Action {
 	panic(fmt.Sprintf("actions: unknown step %q", step))
 }
 
+// ForKind returns the action for a step kind a user can add (a StepSpec.Kind):
+// public_reply, greeting, follow_gate or link. ok is false for any other kind.
+func (s *Set) ForKind(kind string) (a Action, ok bool) {
+	switch kind {
+	case "public_reply":
+		return s.ForStep(model.StepPublicReply), true
+	case "greeting":
+		return s.ForStep(model.StepGreeting), true
+	case "follow_gate":
+		return s.ForStep(model.StepFollowAsk), true
+	case "link":
+		return s.ForStep(model.StepLink), true
+	}
+	return nil, false
+}
+
 // base carries what every action shares. The greeting's table row is the
 // private-reply one; the step job picks the send_api row from r.LimitKind.
 type base struct {
@@ -56,6 +75,9 @@ func (b base) Limit() model.LimitKind       { return engine.Row(b.step, false).B
 func (b base) WaitsForTap() bool            { return engine.Row(b.step, false).WaitsForTap }
 func (base) Validate(json.RawMessage) error { return nil }
 
+// MaxButtonTitleChars is the longest button title Instagram accepts.
+const MaxButtonTitleChars = 20
+
 // classify maps a call error to an Outcome; viaSendAPI is false for private
 // replies, comment replies and read calls.
 func (b base) classify(r *model.Run, viaSendAPI bool, err error) model.Outcome {
@@ -64,6 +86,30 @@ func (b base) classify(r *model.Run, viaSendAPI bool, err error) model.Outcome {
 
 func payload(r *model.Run, step model.Step) string {
 	return fmt.Sprintf("r:%d:%s", r.ID, step)
+}
+
+// Validate errors are shown to the person editing the workflow as written, so
+// their text is plain words with no package prefix.
+var errUnreadable = errors.New("settings for this step are unreadable")
+
+// decodeForValidate reads cfg into v, or returns errUnreadable.
+func decodeForValidate(cfg json.RawMessage, v any) error {
+	if json.Unmarshal(cfg, v) != nil {
+		return errUnreadable
+	}
+	return nil
+}
+
+// checkText returns "<what> is required" for blank text and "<what> is at
+// most <max> characters" for text over max runes.
+func checkText(what, s string, max int) error {
+	if strings.TrimSpace(s) == "" {
+		return fmt.Errorf("%s is required", what)
+	}
+	if utf8.RuneCountInString(s) > max {
+		return fmt.Errorf("%s is at most %d characters", what, max)
+	}
+	return nil
 }
 
 func decode(cfg json.RawMessage, v any) error {

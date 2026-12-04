@@ -18,8 +18,15 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// ProductionBcryptCost is the cost real password hashes use (design §9.5).
+const ProductionBcryptCost = 12
+
+// BcryptCost is the cost new hashes are made with. Only tests lower it (to
+// bcrypt.MinCost, in TestMain) so `go test -race` stays fast; nothing in
+// production code changes it.
+var BcryptCost = ProductionBcryptCost
+
 const (
-	bcryptCost     = 12
 	MinPasswordLen = 12
 	// Login limit (design §9.5): 5 failed tries per 15 minutes per email,
 	// and 20 per IP.
@@ -43,7 +50,7 @@ const (
 // dummyHash is compared against when the email is unknown, so an unknown
 // email costs the same bcrypt time as a wrong password.
 var dummyHash = sync.OnceValue(func() []byte {
-	h, err := bcrypt.GenerateFromPassword([]byte("million-chat dummy password"), bcryptCost)
+	h, err := bcrypt.GenerateFromPassword([]byte("million-chat dummy password"), BcryptCost)
 	if err != nil {
 		panic(err)
 	}
@@ -63,7 +70,7 @@ func SetPassword(ctx context.Context, pool *pgxpool.Pool, email, password string
 	if utf8.RuneCountInString(password) < MinPasswordLen {
 		return fmt.Errorf("the password must be at least %d characters", MinPasswordLen)
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), BcryptCost)
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}

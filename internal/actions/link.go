@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
+	"strings"
 
 	"github.com/million-chat/mc/internal/meta"
 	"github.com/million-chat/mc/internal/model"
@@ -18,11 +20,12 @@ type link struct{ base }
 
 func (link) Validate(cfg json.RawMessage) error {
 	var c linkConfig
-	if err := decode(cfg, &c); err != nil {
+	if err := decodeForValidate(cfg, &c); err != nil {
 		return err
 	}
-	if c.URL == "" {
-		return errors.New("actions: link url is empty")
+	u, err := url.Parse(c.URL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || strings.ContainsAny(c.URL, " \t\r\n") {
+		return errors.New("link must start with https://")
 	}
 	return nil
 }

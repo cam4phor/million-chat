@@ -104,7 +104,7 @@ func (w *RouteWorker) routeComment(ctx context.Context, tx pgx.Tx, a ingest.Rout
 	var liveSteps []model.StepSpec
 	err := tx.QueryRow(ctx, `SELECT id, status, keywords, live_steps FROM workflows
 		WHERE ig_account_id = $1 AND media_id = $2 FOR SHARE`, acctID, mediaID).Scan(&wfID, &status, &keywords, &liveSteps)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && status == "unpublished") {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (status == "unpublished" || status == "draft")) {
 		return setOutcome("no_workflow")
 	}
 	if err != nil {

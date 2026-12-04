@@ -203,7 +203,7 @@ The job queue is **River** (https://riverqueue.com), a Go library that keeps job
 | users | id, google_sub (uk, nullable), email (uk), password_hash (self-host admin) | sign-in |
 | workspaces | id, owner_id → users | billing unit (hosted) |
 | ig_accounts | id, workspace_id, ig_user_id (uk), username, picture_url, token_enc, token_expires_at, status, last_subscribed_ok, connected_at | one row per connected account; `last_subscribed_ok` is the last check that saw it subscribed |
-| workflows | id, ig_account_id, media_id, draft_steps (jsonb), live_steps (jsonb), keywords, dm_keyword, status (active, paused, unpublished), published_at | one row per reel; **unique (ig_account_id, media_id)** |
+| workflows | id, ig_account_id, media_id, draft_steps (jsonb), live_steps (jsonb), keywords, dm_keyword, status (draft, active, paused, unpublished), published_at | one row per reel; **unique (ig_account_id, media_id)** |
 | contacts | id, ig_account_id, ig_user_id, username, window_until, last_run_at | a person per account; **unique (ig_account_id, ig_user_id)**. The person id in a comment (`from.id`) and in a DM (`sender.id`) is the same (observed for 10 of 10 people, §12.1). |
 | comments | comment_id (pk), ig_account_id, media_id, contact_id, text, payload (nulled after 3 days), commented_at (Meta's timestamp), received_at, outcome (matched, repeat, repeat_moved, repeat_resent, no_workflow, own, no_keyword) | every comment; the ledger's first row |
 | runs | id, workflow_id, comment_id (nullable), steps (jsonb copy), ig_account_id, contact_id, origin (comment, dm), state, step, attempt, greeting_resent (bool), limit_kind, created_at, due_at, dispatched_at, call_started_at, button_sent_at, expired_by (empty, `deadline` or `unpublish`) | the queue of work and the single record of a step; unique (workflow_id, contact_id); partial index (ig_account_id, limit_kind, created_at) where state = 'Queued' |
@@ -240,7 +240,7 @@ The Meta call sits between T4a and T4b and has a 30 s deadline. Only a run in st
 
 - A comment is matched **only** by `entry.id` (the account) and `media.id` (the reel). Never by caption, never by "latest reel".
 - Comments by the account itself are ignored (outcome `own`).
-- A comment on a reel whose workflow is active or paused creates a run (Held if paused). A comment on a reel with no workflow, or an unpublished one, is stored with outcome `no_workflow`.
+- A comment on a reel whose workflow is active or paused creates a run (Held if paused). A comment on a reel with no workflow, or a draft or unpublished one, is stored with outcome `no_workflow`.
 - **The window.** `contacts.window_until` is set to the person's own message or tap time + 23 h. Our own messages never set it; their echoes are dropped in T1.
 - **Taps.** The button payload carries `run_id` and `step`. The router accepts a tap only if the run's account is `entry.id` and the run's contact is `sender.id`. Meta signs the webhook, and only buttons Meta delivered produce taps. An accepted tap updates the window, then calls `advance`.
 - **DM keyword.** A DM updates the window. If its text matches a DM keyword, the router counts the active reels of this account that use it:
@@ -617,3 +617,4 @@ Answered before the build where possible, and at the latest in the first deploy:
 | 4 Dec 2026 | `oauth_states` (state, session_id, created_at): Instagram Login's `state` is single-use and bound to the session that started the connect |
 | 4 Dec 2026 | `deletion_requests` (code, ig_account_id, ig_user_id, status, created_at): `/meta/delete` returns a confirmation code whose status page Meta links to (§9.1) |
 | 4 Dec 2026 | `ig_accounts.username`, `picture_url`, `connected_at`: the account picker and queue view show who is connected and since when |
+| 4 Dec 2026 | `workflows.status` also allows `draft` (R56): `POST /api/workflows` creates a draft with `published_at` NULL; publish moves draft, paused or active to active. The router treats draft like unpublished (`no_workflow`); pause, resume and unpublish on a draft answer 409 |
