@@ -55,19 +55,19 @@ func TestDelete_Contact(t *testing.T) {
 	a, b := w.Account("acct-a"), w.Account("acct-b")
 	_, ma := w.Reel(a, ReelOpts{})
 	_, mb := w.Reel(b, ReelOpts{})
-	w.Comment(a, ma, "ann", "link")
-	w.Comment(b, mb, "ann", "link")
-	w.Comment(a, ma, "bob", "link")
+	w.Comment(a, ma, "7001", "link")
+	w.Comment(b, mb, "7001", "link")
+	w.Comment(a, ma, "7002", "link")
 	w.Tick() // greetings sent: ledger rows exist
-	if c, m, r, l := w.countFor("ann"); c != 2 || m != 2 || r != 2 || l == 0 {
+	if c, m, r, l := w.countFor("7001"); c != 2 || m != 2 || r != 2 || l == 0 {
 		t.Fatalf("before: contacts=%d comments=%d runs=%d ledger=%d", c, m, r, l)
 	}
 
-	w.deleteViaHTTP("ann")
-	if c, m, r, l := w.countFor("ann"); c+m+r+l != 0 {
+	w.deleteViaHTTP("7001")
+	if c, m, r, l := w.countFor("7001"); c+m+r+l != 0 {
 		t.Fatalf("after: contacts=%d comments=%d runs=%d ledger=%d, want all 0", c, m, r, l)
 	}
-	if c, m, r, _ := w.countFor("bob"); c != 1 || m != 1 || r != 1 {
+	if c, m, r, _ := w.countFor("7002"); c != 1 || m != 1 || r != 1 {
 		t.Fatalf("bob: contacts=%d comments=%d runs=%d, want 1 each", c, m, r)
 	}
 }
@@ -78,17 +78,17 @@ func TestDelete_ThenQueuedRun(t *testing.T) {
 	w := New(t)
 	acct := w.Account("acct")
 	_, media := w.Reel(acct, ReelOpts{})
-	w.Comment(acct, media, "ann", "link")
-	w.Comment(acct, media, "bob", "link")
+	w.Comment(acct, media, "7001", "link")
+	w.Comment(acct, media, "7002", "link")
 
-	w.deleteViaHTTP("ann")
+	w.deleteViaHTTP("7001")
 	w.Tick()
 	for _, c := range w.Meta.Calls() {
-		if c.IGUserID == "ann" {
+		if c.IGUserID == "7001" {
 			t.Fatalf("Meta call for ann after deletion: %+v", c)
 		}
 	}
-	if c, m, r, l := w.countFor("ann"); c+m+r+l != 0 {
+	if c, m, r, l := w.countFor("7001"); c+m+r+l != 0 {
 		t.Fatalf("ann left rows: %d %d %d %d", c, m, r, l)
 	}
 	if w.RunCount() != 1 {

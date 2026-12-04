@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -43,7 +44,9 @@ func ParseSignedRequest(sr string, appSecret []byte) (map[string]any, error) {
 		return nil, errBadSignedRequest
 	}
 	var out map[string]any
-	if err := json.Unmarshal(payload, &out); err != nil || out == nil {
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber() // ids above 2^53 must keep every digit
+	if err := dec.Decode(&out); err != nil || out == nil {
 		return nil, errBadSignedRequest
 	}
 	if alg, _ := out["algorithm"].(string); !strings.EqualFold(alg, "HMAC-SHA256") {
@@ -69,14 +72,14 @@ func metaUser(w http.ResponseWriter, r *http.Request, appSecret string) (string,
 		w.WriteHeader(http.StatusBadRequest)
 		return "", false
 	}
-	uid, _ := p["user_id"].(string)
-	if uid == "" {
-		// Meta may send a number; keep its exact digits.
-		if n, ok := p["user_id"].(float64); ok && n > 0 {
-			uid = fmt.Sprintf("%.0f", n)
-		}
+	var uid string
+	switch v := p["user_id"].(type) {
+	case string:
+		uid = v
+	case json.Number:
+		uid = v.String()
 	}
-	if uid == "" {
+	if !allDigits(uid) {
 		w.WriteHeader(http.StatusBadRequest)
 		return "", false
 	}
@@ -203,4 +206,17 @@ func registerMeta(mux *http.ServeMux, svc *Service, _ Deps) {
 func serverError(w http.ResponseWriter, what string, err error) {
 	slog.Error("web: meta callback", "op", what, "err", err)
 	http.Error(w, "internal error", http.StatusInternalServerError)
+}
+
+// allDigits reports whether s is a non-empty run of ASCII digits.
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
