@@ -6,23 +6,31 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/store"
 )
 
-// Pause, Resume and Unpublish (design §4.1 item 15, §8.5; R36). Each locks
-// the workflow row FOR UPDATE and changes its runs in the same transaction.
-// Every other path that reads the workflow's status to place a run (T2,
-// Enqueue, T4a, Finish) reads it FOR SHARE, so it waits for the operation and
-// no run can slip in Queued after a pause's sweep.
+// Pause, Resume and Unpublish (design §4.1 item 15, §8.5; R36, R37). Each
+// runs in two transactions:
 //
-// The run updates use FOR UPDATE SKIP LOCKED: a run locked by another
-// transaction is never waited for (that would deadlock with a holder that
-// next reads the workflow FOR SHARE). Such a holder re-reads the status after
-// the operation commits and acts on it itself; the clock is not needed, as
-// no SQL or run write here depends on time.
+//  1. lock the workflow row FOR UPDATE and set its status (a no-op if it
+//     already has the target status or is in a state the operation does not
+//     leave), then commit;
+//  2. take the workflow FOR SHARE, check the status is still the target (if
+//     not, a newer operation owns the runs and this one stops), then update
+//     the runs with plain FOR UPDATE, waiting for any run lock.
+//
+// Every other path that reads the workflow's status to place a run (T2,
+// Enqueue, T4a, Finish) reads it FOR SHARE, so after step 1 commits it sees
+// the new status. A run locked by a holder that then reads the status is
+// therefore handled by the holder or, once the holder commits, by step 2;
+// no run is skipped. FOR SHARE in step 2 never conflicts with those readers,
+// so step 2 cannot deadlock with them; a deadlock or serialization failure
+// from other row locks is retried (up to 3 times). The clock is not needed:
+// no write here depends on time.
 //
 // A repeat call, or a call on a workflow in another state, changes nothing.
 
@@ -32,7 +40,7 @@ import (
 func Pause(ctx context.Context, pool *pgxpool.Pool, _ clock.Clock, workflowID int64) error {
 	return changeWorkflow(ctx, pool, workflowID, "active", "paused", `
 		UPDATE runs SET state = 'Held' WHERE id IN (
-			SELECT id FROM runs WHERE workflow_id = $1 AND state = 'Queued' FOR UPDATE SKIP LOCKED)`)
+			SELECT id FROM runs WHERE workflow_id = $1 AND state = 'Queued' FOR UPDATE)`)
 }
 
 // Resume sets a paused workflow active and moves its Held runs to Queued,
@@ -41,7 +49,7 @@ func Pause(ctx context.Context, pool *pgxpool.Pool, _ clock.Clock, workflowID in
 func Resume(ctx context.Context, pool *pgxpool.Pool, _ clock.Clock, workflowID int64) error {
 	return changeWorkflow(ctx, pool, workflowID, "paused", "active", `
 		UPDATE runs SET state = 'Queued' WHERE id IN (
-			SELECT id FROM runs WHERE workflow_id = $1 AND state = 'Held' FOR UPDATE SKIP LOCKED)`)
+			SELECT id FROM runs WHERE workflow_id = $1 AND state = 'Held' FOR UPDATE)`)
 }
 
 // Unpublish sets the workflow unpublished and expires every run that is not
@@ -51,14 +59,14 @@ func Unpublish(ctx context.Context, pool *pgxpool.Pool, _ clock.Clock, workflowI
 	return changeWorkflow(ctx, pool, workflowID, "", "unpublished", `
 		UPDATE runs SET state = 'Expired', expired_by = 'unpublish' WHERE id IN (
 			SELECT id FROM runs WHERE workflow_id = $1
-				AND state NOT IN ('Done', 'Failed', 'Expired', 'Calling') FOR UPDATE SKIP LOCKED)`)
+				AND state NOT IN ('Done', 'Failed', 'Expired', 'Calling') FOR UPDATE)`)
 }
 
 // changeWorkflow moves the workflow from status `from` ("" = any other than
-// `to`) to `to` and then runs sweep, all in one transaction with the workflow
-// locked. If the workflow is not in `from`, nothing changes.
+// `to`) to `to` (transaction 1), then runs sweep on its runs (transaction 2).
 func changeWorkflow(ctx context.Context, pool *pgxpool.Pool, id int64, from, to, sweep string) error {
-	return store.InTx(ctx, pool, func(tx pgx.Tx) error {
+	var changed bool
+	err := store.InTx(ctx, pool, func(tx pgx.Tx) error {
 		var status string
 		err := tx.QueryRow(ctx, `SELECT status FROM workflows WHERE id = $1 FOR UPDATE`, id).Scan(&status)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -73,9 +81,32 @@ func changeWorkflow(ctx context.Context, pool *pgxpool.Pool, id int64, from, to,
 		if _, err := tx.Exec(ctx, `UPDATE workflows SET status = $2 WHERE id = $1`, id, to); err != nil {
 			return fmt.Errorf("workflow %d: set %s: %w", id, to, err)
 		}
-		if _, err := tx.Exec(ctx, sweep, id); err != nil {
-			return fmt.Errorf("workflow %d: runs for %s: %w", id, to, err)
-		}
+		changed = true
 		return nil
 	})
+	if err != nil || !changed {
+		return err
+	}
+	for attempt := 1; ; attempt++ {
+		err = store.InTx(ctx, pool, func(tx pgx.Tx) error {
+			var status string
+			if err := tx.QueryRow(ctx, `SELECT status FROM workflows WHERE id = $1 FOR SHARE`, id).Scan(&status); err != nil {
+				return fmt.Errorf("workflow %d: share: %w", id, err)
+			}
+			if status != to {
+				return nil // a newer operation owns the runs
+			}
+			if _, err := tx.Exec(ctx, sweep, id); err != nil {
+				return fmt.Errorf("workflow %d: runs for %s: %w", id, to, err)
+			}
+			return nil
+		})
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "40001") && attempt < maxSweepAttempts {
+			continue
+		}
+		return err
+	}
 }
+
+const maxSweepAttempts = 4 // the first try and 3 retries

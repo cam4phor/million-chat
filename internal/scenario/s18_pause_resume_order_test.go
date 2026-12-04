@@ -36,6 +36,12 @@ func TestS18_PauseResumeOrder(t *testing.T) {
 	for _, u := range users[3:] {
 		comment(u)
 	}
+	// Make arrival order differ from id order: u5 arrived first, u1 last.
+	// A release sorted by id would then be wrong.
+	for i, u := range users {
+		at := w.Clock.Now().Add(-time.Duration(i+1) * time.Minute)
+		w.exec(`UPDATE runs SET created_at = $2, due_at = $2 WHERE id = $1`, w.RunOf(wf, u).ID, at)
+	}
 	created := map[string]time.Time{}
 	due := map[string]time.Time{}
 	for _, u := range users {
@@ -70,8 +76,8 @@ func TestS18_PauseResumeOrder(t *testing.T) {
 		t.Fatalf("greetings sent = %v, want one per comment %v", sent, comments)
 	}
 	for i := range comments {
-		if sent[i] != comments[i] {
-			t.Fatalf("greeting order = %v, want comment order %v", sent, comments)
+		if want := comments[len(comments)-1-i]; sent[i] != want { // arrival order is the reverse of ids
+			t.Fatalf("greeting order = %v, want arrival order (reverse of %v)", sent, comments)
 		}
 	}
 }

@@ -96,3 +96,59 @@ func TestWorkflowOps_RepeatAndOtherStatesAreNoOps(t *testing.T) {
 		t.Fatal("unknown workflow: want error")
 	}
 }
+
+// holdRun locks the run row in a separate transaction, as a router tap or a
+// stale step job does, and returns the function that releases it.
+func holdRun(t *testing.T, f *fixture) (release func()) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM runs WHERE id = $1 FOR UPDATE`, f.run.ID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) }) // a failed test must not leave the lock held
+	return func() {
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// opWhileRunLocked runs op in a goroutine while the run row is locked
+// elsewhere, checks op is still waiting, releases the lock and waits for op.
+func opWhileRunLocked(t *testing.T, f *fixture, op func() error) {
+	t.Helper()
+	release := holdRun(t, f)
+	done := make(chan error, 1)
+	go func() { done <- op() }()
+	select {
+	case err := <-done:
+		t.Fatalf("operation finished while the run was locked (err=%v): the run was skipped", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResume_WaitsForLockedHeldRun(t *testing.T) {
+	f := newFixture(t, "paused", nil, `[{"kind":"greeting","config":{}},{"kind":"link","config":{}}]`)
+	opWhileRunLocked(t, f, func() error { return engine.Resume(context.Background(), f.pool, f.clk, f.run.WorkflowID) })
+	if _, state, _, _, _ := f.stored(t); state != "Queued" {
+		t.Fatalf("state = %s, want Queued", state)
+	}
+}
+
+func TestUnpublish_WaitsForLockedWaitingRun(t *testing.T) {
+	f := newFixture(t, "active", nil, `[{"kind":"greeting","config":{}},{"kind":"link","config":{}}]`)
+	f.runAt(t, model.StateWaiting, model.StepGreeting, model.LimitPrivateReply, "")
+	opWhileRunLocked(t, f, func() error { return engine.Unpublish(context.Background(), f.pool, f.clk, f.run.WorkflowID) })
+	got := f.load(t)
+	if got.State != model.StateExpired || got.ExpiredBy != "unpublish" {
+		t.Fatalf("run = %+v, want Expired by unpublish", got)
+	}
+}
