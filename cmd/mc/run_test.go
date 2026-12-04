@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/million-chat/mc/internal/store/storetest"
+	"github.com/million-chat/mc/internal/web"
 )
 
 // testTokenKey is base64 of 32 bytes, for configs that need MC_TOKEN_KEY.
@@ -20,7 +21,7 @@ func env(m map[string]string) func(string) string { return func(k string) string
 
 func TestLoadConfig_Defaults(t *testing.T) {
 	cfg, err := loadConfig(env(map[string]string{
-		"DATABASE_URL": "postgres://u:p@h/db", "MC_APP_SECRET": "s3cret-value", "MC_VERIFY_TOKEN": "v3rify-value", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1",
+		"DATABASE_URL": "postgres://u:p@h/db", "MC_APP_SECRET": "s3cret-value", "MC_VERIFY_TOKEN": "v3rify-value", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1", "MC_PUBLIC_URL": "https://mc.example",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +33,7 @@ func TestLoadConfig_Defaults(t *testing.T) {
 
 func TestLoadConfig_Overrides(t *testing.T) {
 	cfg, err := loadConfig(env(map[string]string{
-		"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1", "MC_STEP_WORKERS": "50", "MC_ADDR": ":9999",
+		"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1", "MC_PUBLIC_URL": "https://mc.example", "MC_STEP_WORKERS": "50", "MC_ADDR": ":9999",
 	}))
 	if err != nil || cfg.StepWorkers != 50 || cfg.Addr != ":9999" {
 		t.Fatalf("cfg = %+v, err = %v", cfg, err)
@@ -42,8 +43,8 @@ func TestLoadConfig_Overrides(t *testing.T) {
 // A missing or bad setting is an error that names the variable and never
 // repeats a value.
 func TestLoadConfig_Errors(t *testing.T) {
-	full := map[string]string{"DATABASE_URL": "postgres://u:hunter2@h/db", "MC_APP_SECRET": "topsecret", "MC_VERIFY_TOKEN": "tok", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1"}
-	for _, name := range []string{"DATABASE_URL", "MC_APP_SECRET", "MC_VERIFY_TOKEN", "MC_TOKEN_KEY", "MC_APP_ID"} {
+	full := map[string]string{"DATABASE_URL": "postgres://u:hunter2@h/db", "MC_APP_SECRET": "topsecret", "MC_VERIFY_TOKEN": "tok", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1", "MC_PUBLIC_URL": "https://mc.example"}
+	for _, name := range []string{"DATABASE_URL", "MC_APP_SECRET", "MC_VERIFY_TOKEN", "MC_TOKEN_KEY", "MC_APP_ID", "MC_PUBLIC_URL"} {
 		m := map[string]string{}
 		for k, v := range full {
 			if k != name {
@@ -75,7 +76,7 @@ func TestLoadConfig_Errors(t *testing.T) {
 func TestHealthz(t *testing.T) {
 	pool := storetest.FreshDB(t)
 	var draining atomic.Bool
-	h := healthz(pool, &draining)
+	h := web.Healthz(pool, &draining)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
@@ -97,7 +98,7 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestLoadConfig_DBMaxConns(t *testing.T) {
-	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1"}
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1", "MC_PUBLIC_URL": "https://mc.example"}
 	cfg, err := loadConfig(env(base))
 	if err != nil || cfg.DBMaxConns != 40 {
 		t.Fatalf("default: %+v, %v", cfg, err)
@@ -115,7 +116,7 @@ func TestLoadConfig_DBMaxConns(t *testing.T) {
 }
 
 func TestLoadConfig_LimitsFile(t *testing.T) {
-	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1"}
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1", "MC_PUBLIC_URL": "https://mc.example"}
 	cfg, err := loadConfig(env(base))
 	if err != nil || cfg.LimitsFile != "" {
 		t.Fatalf("unset: cfg.LimitsFile = %q, err = %v", cfg.LimitsFile, err)
@@ -138,7 +139,7 @@ func TestRun_BadLimitsFileNamesFileNotContent(t *testing.T) {
 }
 
 func TestLoadConfig_TokenKey(t *testing.T) {
-	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_APP_ID": "app-1"}
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_APP_ID": "app-1", "MC_PUBLIC_URL": "https://mc.example"}
 	for _, bad := range []string{"", "c2hvcnQ=", "%%%not-base64%%%"} {
 		m := map[string]string{"MC_TOKEN_KEY": bad}
 		for k, v := range base {
@@ -159,7 +160,7 @@ func TestLoadConfig_TokenKey(t *testing.T) {
 }
 
 func TestConfig_GraphDefaults(t *testing.T) {
-	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1"}
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1", "MC_PUBLIC_URL": "https://mc.example"}
 	cfg, err := loadConfig(env(base))
 	if err != nil {
 		t.Fatal(err)
@@ -174,5 +175,26 @@ func TestConfig_GraphDefaults(t *testing.T) {
 	if err != nil || cfg.GraphVersion != "v99.0" || cfg.GraphBase != "http://127.0.0.1:1" ||
 		cfg.IGOAuthURL != "http://127.0.0.1:2/a" || cfg.IGTokenURL != "http://127.0.0.1:3/t" {
 		t.Fatalf("overrides = %+v, %v", cfg, err)
+	}
+}
+
+func TestConfig_AdminListener(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "x", "MC_APP_SECRET": "a", "MC_VERIFY_TOKEN": "b", "MC_TOKEN_KEY": testTokenKey, "MC_APP_ID": "app-1", "MC_PUBLIC_URL": "https://mc.example"}
+	cfg, err := loadConfig(env(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AdminAddr != "127.0.0.1:8081" || cfg.AdminURL != "http://localhost:8081" || cfg.PublicURL != "https://mc.example" {
+		t.Fatalf("defaults = %+v", cfg)
+	}
+	if webConfig(cfg).Secure {
+		t.Error("http admin URL gives Secure cookies")
+	}
+	base["MC_ADMIN_ADDR"], base["MC_ADMIN_URL"] = "0.0.0.0:9000", "https://admin.example"
+	if cfg, err = loadConfig(env(base)); err != nil || cfg.AdminAddr != "0.0.0.0:9000" || cfg.AdminURL != "https://admin.example" {
+		t.Fatalf("overrides = %+v, %v", cfg, err)
+	}
+	if wc := webConfig(cfg); !wc.Secure || wc.AdminURL != "https://admin.example" || wc.PublicURL != "https://mc.example" || wc.AppSecret != "a" || wc.VerifyToken != "b" {
+		t.Fatalf("webConfig = %+v", wc)
 	}
 }

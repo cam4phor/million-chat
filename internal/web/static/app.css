@@ -1,0 +1,35 @@
+/* million-chat admin UI: plain CSS, no build step. */
+:root {
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --bg: #f5f5f7;
+  --card: #ffffff;
+  --line: #d2d2d7;
+  --accent: #0a66c2;
+  --error: #b3261e;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.top {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0.75rem 1.5rem; background: var(--card); border-bottom: 1px solid var(--line);
+}
+.brand { font-weight: 600; color: var(--fg); text-decoration: none; }
+main { max-width: 64rem; margin: 2rem auto; padding: 0 1rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 1.5rem; }
+.narrow { max-width: 24rem; margin: 0 auto; }
+h1 { font-size: 1.4rem; margin: 0 0 1rem; }
+label { display: block; margin-bottom: 0.75rem; font-size: 0.9rem; color: var(--muted); }
+input[type=email], input[type=password], input[type=text] {
+  display: block; width: 100%; margin-top: 0.25rem; padding: 0.5rem;
+  font: inherit; color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
+}
+button { font: inherit; padding: 0.5rem 1rem; border: 0; border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; }
+button.link { background: none; color: var(--accent); padding: 0; }
+form.inline { display: inline; }
+.error { color: var(--error); }
+.hint { font-size: 0.85rem; color: var(--muted); }
+code { font-size: 0.85em; }

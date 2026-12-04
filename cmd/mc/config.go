@@ -16,7 +16,10 @@ type config struct {
 	VerifyToken string
 	TokenKey    []byte // MC_TOKEN_KEY, base64 of 32 bytes: encrypts stored Instagram tokens (design §9.5)
 	StepWorkers int    // MC_STEP_WORKERS, default 200 (design §3.2)
-	Addr        string // MC_ADDR, default :8080
+	Addr        string // MC_ADDR, default :8080: the public listener (/webhook, /meta/*, /healthz)
+	AdminAddr   string // MC_ADMIN_ADDR, default 127.0.0.1:8081: the UI, /api, /auth, /metrics, /healthz
+	AdminURL    string // MC_ADMIN_URL, default http://localhost:8081; https:// makes cookies Secure
+	PublicURL   string // MC_PUBLIC_URL, required: where Meta reaches the public listener
 	DBMaxConns  int    // MC_DB_MAX_CONNS, default 40
 	LimitsFile  string // MC_LIMITS_FILE, optional; embedded defaults when unset (design §9.4)
 
@@ -36,6 +39,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		VerifyToken: getenv("MC_VERIFY_TOKEN"),
 		StepWorkers: 200,
 		Addr:        ":8080",
+		AdminAddr:   orDefault(getenv("MC_ADMIN_ADDR"), "127.0.0.1:8081"),
+		AdminURL:    orDefault(getenv("MC_ADMIN_URL"), "http://localhost:8081"),
+		PublicURL:   getenv("MC_PUBLIC_URL"),
 		DBMaxConns:  40,
 		LimitsFile:  getenv("MC_LIMITS_FILE"),
 
@@ -48,6 +54,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	var errs []error
 	for _, v := range []struct{ name, val string }{
 		{"DATABASE_URL", cfg.DatabaseURL}, {"MC_APP_SECRET", cfg.AppSecret}, {"MC_VERIFY_TOKEN", cfg.VerifyToken}, {"MC_APP_ID", cfg.AppID},
+		{"MC_PUBLIC_URL", cfg.PublicURL},
 	} {
 		if v.val == "" {
 			errs = append(errs, fmt.Errorf("%s is not set", v.name))

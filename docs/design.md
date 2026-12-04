@@ -608,3 +608,8 @@ Answered before the build where possible, and at the latest in the first deploy:
 | 4 Dec 2026 | `rate_buckets` hour columns and `ramp_hold_until`: the ramp needs the current hour's release count, backlog and throttle flags, and the hold after a throttle (§8.6) |
 | 4 Dec 2026 | `run_events` (run_id, step, attempt, kind `throttle`/`pause_account`/`retry`/`check`, code, subcode, at): `run_steps` keeps one row per (step, attempt), so a second throttle on one attempt overwrote the first one's code (S38). Retry is capped at 6 retries; the 7th failure is Fail with its code (S35) |
 | 4 Dec 2026 | `message_dedup.routed_at`: set by the message's route job in T2; a replayed route job finds it set and changes nothing (S36) |
+| 4 Dec 2026 | `sessions` (id, user_id, workspace_id, csrf, created_at, last_seen_at): admin sign-in keeps a 32-byte random id in the `mc_session` cookie and the session in Postgres, with its CSRF token; idle expiry 7 days (§9.5) |
+| 4 Dec 2026 | `login_failures` (key, at): the admin login limit, 5 failed tries per 15 minutes per email and 20 per IP, must hold across restarts and replicas (§9.5) |
+| 4 Dec 2026 | `oauth_states` (state, session_id, created_at): Instagram Login's `state` is single-use and bound to the session that started the connect |
+| 4 Dec 2026 | `deletion_requests` (code, ig_account_id, ig_user_id, status, created_at): `/meta/delete` returns a confirmation code whose status page Meta links to (§9.1) |
+| 4 Dec 2026 | `ig_accounts.username`, `picture_url`, `connected_at`: the account picker and queue view show who is connected and since when |

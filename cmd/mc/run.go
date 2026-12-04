@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -20,7 +23,6 @@ import (
 	"github.com/million-chat/mc/internal/actions"
 	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/engine"
-	"github.com/million-chat/mc/internal/ingest"
 	"github.com/million-chat/mc/internal/limits"
 	"github.com/million-chat/mc/internal/meta"
 	"github.com/million-chat/mc/internal/meta/graph"
@@ -28,6 +30,7 @@ import (
 	"github.com/million-chat/mc/internal/router"
 	"github.com/million-chat/mc/internal/secret"
 	"github.com/million-chat/mc/internal/store"
+	"github.com/million-chat/mc/internal/web"
 )
 
 // stepQueues is one River queue per step kind (R3).
@@ -80,14 +83,47 @@ func wire(pool *pgxpool.Pool, cfg config, clk clock.Clock, m meta.Meta) (*river.
 	return riv, workers, nil
 }
 
-// run is `mc run`: ingest and worker in one process (design §6). It returns
-// when ctx is cancelled (SIGINT or SIGTERM) after a graceful stop.
-//
-// Shutdown order: /healthz turns 503 (a load balancer stops sending), the
-// HTTP server drains (no webhook can insert on a stopped client), River stops
-// softly (running jobs finish) and is cancelled if that takes too long, then
-// the pool closes.
+// run is `mc run`: ingest and worker in one process (design §6). It binds
+// the public (MC_ADDR) and admin (MC_ADMIN_ADDR) listeners and hands them to
+// runWith.
 func run(ctx context.Context, cfg config) error {
+	publicLn, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		return fmt.Errorf("listen MC_ADDR: %w", err)
+	}
+	adminLn, err := net.Listen("tcp", cfg.AdminAddr)
+	if err != nil {
+		publicLn.Close()
+		return fmt.Errorf("listen MC_ADMIN_ADDR: %w", err)
+	}
+	return runWith(ctx, cfg, publicLn, adminLn, runOpts{})
+}
+
+// runOpts are what a test may swap in; the zero value is production.
+type runOpts struct {
+	Clock clock.Clock // nil: the system clock
+}
+
+// webConfig is the web layer's share of cfg. Cookies are Secure when the
+// admin UI is reached over https.
+func webConfig(cfg config) web.Config {
+	return web.Config{
+		AppSecret: cfg.AppSecret, VerifyToken: cfg.VerifyToken,
+		AdminURL: cfg.AdminURL, PublicURL: cfg.PublicURL,
+		Secure: strings.HasPrefix(cfg.AdminURL, "https://"),
+	}
+}
+
+// runWith serves on the given listeners until ctx is cancelled (SIGINT or
+// SIGTERM), then stops gracefully. It owns and closes both listeners.
+//
+// Shutdown order: /healthz turns 503 on both listeners (a load balancer
+// stops sending), both HTTP servers drain (no webhook can insert on a stopped
+// client), River stops softly (running jobs finish) and is cancelled if that
+// takes too long, then the pool closes.
+func runWith(ctx context.Context, cfg config, publicLn, adminLn net.Listener, opts runOpts) error {
+	defer publicLn.Close()
+	defer adminLn.Close()
 	lim := limits.Default()
 	if cfg.LimitsFile != "" {
 		var err error
@@ -103,7 +139,10 @@ func run(ctx context.Context, cfg config) error {
 	}
 	defer pool.Close()
 
-	clk := clock.System{}
+	var clk clock.Clock = clock.System{}
+	if opts.Clock != nil {
+		clk = opts.Clock
+	}
 	box, err := secret.NewBox(cfg.TokenKey)
 	if err != nil {
 		return fmt.Errorf("token key: %w", err)
@@ -113,25 +152,28 @@ func run(ctx context.Context, cfg config) error {
 		AppID: cfg.AppID, AppSecret: cfg.AppSecret, OAuthURL: cfg.IGOAuthURL, TokenURL: cfg.IGTokenURL,
 		Now: clk.Now,
 	}, dbTokens{pool: pool, box: box, clk: clk}, graph.NopObserver{}) // Task 14 swaps in the metrics observer
-	// gc is also the meta.Accounts the connect routes will use (Task 6).
-	var _ meta.Accounts = gc
 	riv, _, err := wire(pool, cfg, clk, gc)
 	if err != nil {
 		return err
 	}
 
 	var draining atomic.Bool
-	mux := http.NewServeMux()
-	mux.Handle("GET /healthz", healthz(pool, &draining))
-	mux.Handle("/webhook", ingest.NewHandler(ingest.Config{AppSecret: []byte(cfg.AppSecret), VerifyToken: cfg.VerifyToken}, pool, clk, riv))
-	srv := &http.Server{Addr: cfg.Addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	deps := web.Deps{Pool: pool, Clock: clk, River: riv, Meta: gc, Accounts: gc, Box: box, Cfg: webConfig(cfg), Draining: &draining}
+	servers := []*http.Server{
+		{Handler: web.PublicHandler(deps), ReadHeaderTimeout: 10 * time.Second},
+		{Handler: web.AdminHandler(deps), ReadHeaderTimeout: 10 * time.Second},
+	}
+	listeners := []net.Listener{publicLn, adminLn}
 
 	if err := startRiver(ctx, riv); err != nil {
 		return fmt.Errorf("start river: %w", err)
 	}
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- srv.ListenAndServe() }()
-	slog.Info("mc run: started", "addr", cfg.Addr, "step_workers", cfg.StepWorkers, "db_max_conns", cfg.DBMaxConns)
+	serveErr := make(chan error, len(servers))
+	for i, srv := range servers {
+		go func() { serveErr <- srv.Serve(listeners[i]) }()
+	}
+	slog.Info("mc run: started", "public_addr", publicLn.Addr().String(), "admin_addr", adminLn.Addr().String(),
+		"step_workers", cfg.StepWorkers, "db_max_conns", cfg.DBMaxConns)
 
 	var runErr error
 	select {
@@ -143,9 +185,13 @@ func run(ctx context.Context, cfg config) error {
 	draining.Store(true)
 	stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(stopCtx); err != nil {
-		runErr = errors.Join(runErr, err)
+	var wg sync.WaitGroup
+	shutdownErrs := make([]error, len(servers))
+	for i, srv := range servers {
+		wg.Go(func() { shutdownErrs[i] = srv.Shutdown(stopCtx) })
 	}
+	wg.Wait()
+	runErr = errors.Join(append([]error{runErr}, shutdownErrs...)...)
 	riverCtx, cancelRiver := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancelRiver()
 	if err := riv.Stop(riverCtx); err != nil {
@@ -165,23 +211,6 @@ func run(ctx context.Context, cfg config) error {
 // client is stopped only through Stop and StopAndCancel.
 func startRiver(ctx context.Context, riv *river.Client[pgx.Tx]) error {
 	return riv.Start(context.WithoutCancel(ctx))
-}
-
-// healthz answers 200 when the pool pings, 503 otherwise or while draining.
-func healthz(pool *pgxpool.Pool, draining *atomic.Bool) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if draining.Load() {
-			http.Error(w, "shutting down", http.StatusServiceUnavailable)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := pool.Ping(ctx); err != nil {
-			http.Error(w, "database unreachable", http.StatusServiceUnavailable)
-			return
-		}
-		_, _ = w.Write([]byte("ok\n"))
-	})
 }
 
 // signalContext is cancelled by SIGINT or SIGTERM.

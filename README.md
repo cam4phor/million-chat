@@ -15,9 +15,12 @@ Comment-to-DM automation for Instagram reels: a person comments on a reel, gets 
 | `MC_VERIFY_TOKEN` | yes | | token for Meta's webhook subscription check |
 | `MC_STEP_WORKERS` | no | `200` | workers per step queue, and the dispatcher's share base (design §3.2) |
 | `MC_DB_MAX_CONNS` | no | `40` | database pool size, at least 4. Keep it above the periodic jobs' needs plus the busiest step queue you expect |
-| `MC_ADDR` | no | `:8080` | listen address for `/webhook` and `/healthz` |
+| `MC_PUBLIC_URL` | yes | | the public listener's address as Meta reaches it, e.g. `https://mc.example.com` |
+| `MC_ADDR` | no | `:8080` | public listener: `/webhook`, `/meta/*` and `/healthz` only |
+| `MC_ADMIN_ADDR` | no | `127.0.0.1:8081` | admin listener: the UI, `/api`, `/auth`, `/metrics` and `/healthz`. Keep it on localhost; reach it remotely through a VPN or Cloudflare Access |
+| `MC_ADMIN_URL` | no | `http://localhost:8081` | the admin UI's address as your browser reaches it; `https://` makes the session cookie Secure |
 
-`mc migrate` needs only `DATABASE_URL`. `GET /healthz` answers 200 while the database pings and the process is not shutting down, otherwise 503.
+`mc migrate` needs only `DATABASE_URL`. So does `mc admin set-password --email you@example.com`, which reads the password (at least 12 characters) from stdin: the first run creates the admin and the workspace, later runs change the password and sign out existing sessions. `GET /healthz` answers 200 while the database pings and the process is not shutting down, otherwise 503.
 
 ## Contributing
 
