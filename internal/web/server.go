@@ -85,6 +85,10 @@ func AdminHandler(d Deps) http.Handler {
 	mux.HandleFunc("POST /auth/login", s.login)
 	mux.Handle("POST /auth/logout", s.page(http.HandlerFunc(s.logout)))
 
+	mux.Handle("GET /auth/instagram/start", s.page(http.HandlerFunc(s.connectStart)))
+	mux.Handle("GET /auth/instagram/callback", s.page(http.HandlerFunc(s.connectCallback)))
+	mux.Handle("POST /api/accounts/{id}/disconnect", s.api(http.HandlerFunc(s.disconnect)))
+
 	mux.Handle("GET /{$}", s.page(http.HandlerFunc(s.home)))
 
 	// Fallbacks: an unknown path still needs a session (and a CSRF token on
