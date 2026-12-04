@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/engine"
+	"github.com/million-chat/mc/internal/meta"
 	"github.com/million-chat/mc/internal/model"
 	"github.com/million-chat/mc/internal/store"
 )
@@ -353,4 +355,401 @@ func (svc *Service) workflowStatus(ctx context.Context, ws, id int64) (string, e
 		return "", fmt.Errorf("web: workflow %d status: %w", id, err)
 	}
 	return status, nil
+}
+
+// The ledger, Replay, reset test commenter and the queue view (design §4.1
+// items 8–12, §8.6).
+
+// ledgerLimit is the most rows GET /api/runs and GET /api/comments return.
+const ledgerLimit = 100
+
+// dmFallbackAfter is the estimated wait past which the queue view suggests
+// the DM fallback (design §3.2, §4.1 item 12).
+const dmFallbackAfter = 24 * time.Hour
+
+// webhookFresh is how recent last_subscribed_ok must be for webhook_ok.
+const webhookFresh = 2 * time.Hour
+
+// RunFilter selects ledger rows; a nil field does not filter. Before is a
+// run id: only older runs (smaller ids) are listed, for the next page.
+type RunFilter struct {
+	Workflow, Contact, Before *int64
+	State                     *string
+}
+
+// Ref is a contact as the ledger names it.
+type Ref struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+}
+
+// LedgerComment is the comment a run came from.
+type LedgerComment struct {
+	ID          string    `json:"id"`
+	Text        string    `json:"text"`
+	CommentedAt time.Time `json:"commented_at"`
+	Outcome     *string   `json:"outcome"`
+}
+
+// LedgerStep is one run_steps row; ErrorText is its §8.7 code in plain words.
+type LedgerStep struct {
+	Step      string    `json:"step"`
+	Attempt   int       `json:"attempt"`
+	State     string    `json:"state"`
+	ErrorText string    `json:"error_text"`
+	At        time.Time `json:"at"`
+}
+
+// LedgerEvent is one run_events row.
+type LedgerEvent struct {
+	Kind string    `json:"kind"`
+	Code int       `json:"code"`
+	At   time.Time `json:"at"`
+}
+
+// LedgerRun is one row of the ledger. Place and EstimatedWaitS are set only
+// for Queued and Held runs.
+type LedgerRun struct {
+	RunID          int64          `json:"run_id"`
+	Contact        Ref            `json:"contact"`
+	Comment        *LedgerComment `json:"comment"`
+	State          string         `json:"state"`
+	Step           string         `json:"step"`
+	Place          *int64         `json:"place"`
+	EstimatedWaitS *int64         `json:"estimated_wait_s"`
+	Steps          []LedgerStep   `json:"steps"`
+	Events         []LedgerEvent  `json:"events"`
+}
+
+var runStates = map[string]bool{"Queued": true, "Held": true, "Dispatched": true, "Calling": true,
+	"Waiting": true, "Done": true, "Failed": true, "Expired": true}
+
+// Runs is the ledger: at most 100 of the workspace's runs, newest first.
+// A workflow or contact filter outside the workspace is ErrNotFound.
+//
+// A Queued or Held run's place in line is 1 + the Queued or Held runs of the
+// same account and limit_kind ahead of it in arrival order (created_at, then
+// id); its estimated wait is place × the seconds per release at the bucket's
+// current rate (design §8.6: place in line ÷ rate).
+func (svc *Service) Runs(ctx context.Context, ws int64, f RunFilter) ([]LedgerRun, error) {
+	if f.State != nil && !runStates[*f.State] {
+		return nil, BadInputError{"state must be a run state such as Queued or Failed"}
+	}
+	if f.Workflow != nil {
+		if _, err := svc.workflowStatus(ctx, ws, *f.Workflow); err != nil {
+			return nil, err
+		}
+	}
+	if f.Contact != nil {
+		if err := svc.contactInWorkspace(ctx, ws, *f.Contact); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := svc.d.Pool.Query(ctx, `
+		SELECT r.id, c.id, c.username, cm.comment_id, cm.text, cm.commented_at, cm.outcome, r.state, r.step,
+			CASE WHEN r.state IN ('Queued', 'Held') THEN 1 + (SELECT count(*) FROM runs q
+				WHERE q.ig_account_id = r.ig_account_id AND q.limit_kind = r.limit_kind
+				AND q.state IN ('Queued', 'Held') AND (q.created_at, q.id) < (r.created_at, r.id)) END,
+			b.rate
+		FROM runs r
+		JOIN ig_accounts a ON a.id = r.ig_account_id AND a.workspace_id = $1
+		JOIN contacts c ON c.id = r.contact_id
+		LEFT JOIN comments cm ON cm.comment_id = r.comment_id
+		LEFT JOIN rate_buckets b ON b.ig_account_id = r.ig_account_id AND b.limit_kind = r.limit_kind
+		WHERE ($2::bigint IS NULL OR r.workflow_id = $2) AND ($3::bigint IS NULL OR r.contact_id = $3)
+			AND ($4::text IS NULL OR r.state = $4) AND ($5::bigint IS NULL OR r.id < $5)
+		ORDER BY r.id DESC LIMIT $6`, ws, f.Workflow, f.Contact, f.State, f.Before, ledgerLimit)
+	if err != nil {
+		return nil, fmt.Errorf("web: ledger: %w", err)
+	}
+	out := []LedgerRun{}
+	byID := map[int64]*LedgerRun{}
+	var (
+		lr              LedgerRun
+		commentID, text *string
+		commentedAt     *time.Time
+		outcome         *string
+		place           *int64
+		rate            *float64
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&lr.RunID, &lr.Contact.ID, &lr.Contact.Username, &commentID, &text,
+		&commentedAt, &outcome, &lr.State, &lr.Step, &place, &rate}, func() error {
+		row := lr
+		row.Steps, row.Events = []LedgerStep{}, []LedgerEvent{}
+		if commentID != nil {
+			row.Comment = &LedgerComment{ID: *commentID, Text: *text, CommentedAt: *commentedAt, Outcome: outcome}
+		}
+		if place != nil {
+			p := *place
+			row.Place = &p
+			if rate != nil && *rate > 0 {
+				wait := waitSeconds(p, *rate)
+				row.EstimatedWaitS = &wait
+			}
+		}
+		out = append(out, row)
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("web: ledger: %w", err)
+	}
+	ids := make([]int64, len(out))
+	for i := range out {
+		ids[i] = out[i].RunID
+		byID[out[i].RunID] = &out[i]
+	}
+	if err := svc.ledgerSteps(ctx, ids, byID); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// waitSeconds is place × seconds per release at rate (per hour), rounded.
+func waitSeconds(place int64, rate float64) int64 {
+	return int64(math.Round(float64(place) * 3600 / rate))
+}
+
+// ledgerSteps fills the runs' steps and events, oldest first.
+func (svc *Service) ledgerSteps(ctx context.Context, ids []int64, byID map[int64]*LedgerRun) error {
+	rows, err := svc.d.Pool.Query(ctx, `SELECT run_id, step, attempt, state, meta_error_code, meta_error_subcode, done_at
+		FROM run_steps WHERE run_id = ANY($1) ORDER BY run_id, attempt, done_at, step`, ids)
+	if err != nil {
+		return fmt.Errorf("web: ledger steps: %w", err)
+	}
+	var runID int64
+	var s LedgerStep
+	var code, subcode int
+	if _, err := pgx.ForEachRow(rows, []any{&runID, &s.Step, &s.Attempt, &s.State, &code, &subcode, &s.At}, func() error {
+		s.ErrorText = stepErrorText(s.State, code, subcode)
+		byID[runID].Steps = append(byID[runID].Steps, s)
+		return nil
+	}); err != nil {
+		return fmt.Errorf("web: ledger steps: %w", err)
+	}
+	rows, err = svc.d.Pool.Query(ctx, `SELECT run_id, kind, code, at FROM run_events WHERE run_id = ANY($1) ORDER BY run_id, id`, ids)
+	if err != nil {
+		return fmt.Errorf("web: ledger events: %w", err)
+	}
+	var e LedgerEvent
+	if _, err := pgx.ForEachRow(rows, []any{&runID, &e.Kind, &e.Code, &e.At}, func() error {
+		byID[runID].Events = append(byID[runID].Events, e)
+		return nil
+	}); err != nil {
+		return fmt.Errorf("web: ledger events: %w", err)
+	}
+	return nil
+}
+
+// stepErrorText is what the ledger shows beside a step: the Meta error in
+// plain words for a failed step (§8.7), "delivery uncertain", or "skipped
+// (pace)" (§4.1 item 14).
+func stepErrorText(state string, code, subcode int) string {
+	switch state {
+	case "failed":
+		return meta.ErrorText(code, subcode)
+	case "uncertain":
+		return "delivery uncertain"
+	case "skipped":
+		return "skipped (pace)"
+	}
+	return ""
+}
+
+func (svc *Service) contactInWorkspace(ctx context.Context, ws, contact int64) error {
+	var one int
+	err := svc.d.Pool.QueryRow(ctx, `SELECT 1 FROM contacts c JOIN ig_accounts a ON a.id = c.ig_account_id
+		WHERE c.id = $1 AND a.workspace_id = $2`, contact, ws).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("web: find contact: %w", err)
+	}
+	return nil
+}
+
+// CommentRow is one comment with its outcome (design §4.1 item 9). Outcome
+// is null while the comment is not routed yet; WorkflowID is the workflow on
+// the comment's reel, if any; RunID the run the comment started or moved.
+type CommentRow struct {
+	ID          string    `json:"id"`
+	AccountID   int64     `json:"account_id"`
+	MediaID     string    `json:"media_id"`
+	WorkflowID  *int64    `json:"workflow_id"`
+	RunID       *int64    `json:"run_id"`
+	Contact     *Ref      `json:"contact"`
+	Text        string    `json:"text"`
+	CommentedAt time.Time `json:"commented_at"`
+	Outcome     *string   `json:"outcome"`
+}
+
+// Comments lists at most 100 of the workspace's comments, newest first, with
+// every outcome (no_workflow and repeat included). A workflow filter lists
+// the comments on that workflow's reel; outside the workspace it is
+// ErrNotFound.
+func (svc *Service) Comments(ctx context.Context, ws int64, workflow *int64) ([]CommentRow, error) {
+	if workflow != nil {
+		if _, err := svc.workflowStatus(ctx, ws, *workflow); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := svc.d.Pool.Query(ctx, `
+		SELECT cm.comment_id, cm.ig_account_id, cm.media_id, w.id,
+			(SELECT r.id FROM runs r WHERE r.workflow_id = w.id AND r.contact_id = cm.contact_id AND r.comment_id = cm.comment_id),
+			ct.id, ct.username, cm.text, cm.commented_at, cm.outcome
+		FROM comments cm
+		JOIN ig_accounts a ON a.id = cm.ig_account_id AND a.workspace_id = $1
+		LEFT JOIN workflows w ON w.ig_account_id = cm.ig_account_id AND w.media_id = cm.media_id
+		LEFT JOIN contacts ct ON ct.id = cm.contact_id
+		WHERE $2::bigint IS NULL OR w.id = $2
+		ORDER BY cm.commented_at DESC, cm.comment_id DESC LIMIT $3`, ws, workflow, ledgerLimit)
+	if err != nil {
+		return nil, fmt.Errorf("web: comments: %w", err)
+	}
+	out := []CommentRow{}
+	var c CommentRow
+	var contactID *int64
+	var username *string
+	if _, err := pgx.ForEachRow(rows, []any{&c.ID, &c.AccountID, &c.MediaID, &c.WorkflowID, &c.RunID,
+		&contactID, &username, &c.Text, &c.CommentedAt, &c.Outcome}, func() error {
+		row := c
+		if contactID != nil {
+			row.Contact = &Ref{ID: *contactID, Username: *username}
+		}
+		out = append(out, row)
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("web: comments: %w", err)
+	}
+	return out, nil
+}
+
+// RunState is a run's state after Replay.
+type RunState struct {
+	RunID   int64  `json:"run_id"`
+	State   string `json:"state"`
+	Step    string `json:"step"`
+	Attempt int    `json:"attempt"`
+}
+
+// ReplayRun replays the workspace's run (engine.Replay). A run it cannot
+// replay is engine.ErrNotReplayable.
+func (svc *Service) ReplayRun(ctx context.Context, ws, id int64) (RunState, error) {
+	if _, _, err := svc.runInWorkspace(ctx, ws, id); err != nil {
+		return RunState{}, err
+	}
+	switch err := engine.Replay(ctx, svc.d.Pool, svc.d.Clock, id); {
+	case errors.Is(err, engine.ErrNoRun):
+		return RunState{}, ErrNotFound
+	case errors.Is(err, engine.ErrNotReplayable):
+		return RunState{}, err
+	case err != nil:
+		return RunState{}, fmt.Errorf("web: replay run %d: %w", id, err)
+	}
+	st := RunState{RunID: id}
+	if err := svc.d.Pool.QueryRow(ctx, `SELECT state, step, attempt FROM runs WHERE id = $1`, id).
+		Scan(&st.State, &st.Step, &st.Attempt); err != nil {
+		return RunState{}, fmt.Errorf("web: replay run %d: read back: %w", id, err)
+	}
+	return st, nil
+}
+
+// ResetRun is "reset test commenter" on the workspace's run: its contact's
+// run on its workflow is deleted (engine.ResetContact), unless a Meta call
+// for it is in progress (engine.ErrCallInProgress).
+func (svc *Service) ResetRun(ctx context.Context, ws, id int64) error {
+	wf, contact, err := svc.runInWorkspace(ctx, ws, id)
+	if err != nil {
+		return err
+	}
+	switch err := engine.ResetContact(ctx, svc.d.Pool, ws, wf, contact); {
+	case errors.Is(err, engine.ErrNoRun):
+		return ErrNotFound
+	case errors.Is(err, engine.ErrCallInProgress):
+		return err
+	case err != nil:
+		return fmt.Errorf("web: reset run %d: %w", id, err)
+	}
+	return nil
+}
+
+// runInWorkspace returns the run's workflow and contact, or ErrNotFound.
+func (svc *Service) runInWorkspace(ctx context.Context, ws, id int64) (workflow, contact int64, err error) {
+	err = svc.d.Pool.QueryRow(ctx, `SELECT r.workflow_id, r.contact_id FROM runs r JOIN ig_accounts a ON a.id = r.ig_account_id
+		WHERE r.id = $1 AND a.workspace_id = $2`, id, ws).Scan(&workflow, &contact)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("web: find run %d: %w", id, err)
+	}
+	return workflow, contact, nil
+}
+
+// Queue is one account's queue view (design §4.1 items 10 and 12).
+type Queue struct {
+	AccountID           int64      `json:"account_id"`
+	Username            string     `json:"username"`
+	Backlog             int64      `json:"backlog"`
+	EstimatedWaitS      int64      `json:"estimated_wait_s"`
+	GreetingRatePerHour float64    `json:"greeting_rate_per_hour"`
+	CeilingPerHour      float64    `json:"ceiling_per_hour"`
+	LastThrottleAt      *time.Time `json:"last_throttle_at"`
+	SentLastHour        int64      `json:"sent_last_hour"`
+	TokenExpiresAt      *time.Time `json:"token_expires_at"`
+	WebhookOK           bool       `json:"webhook_ok"`
+	PausedUntil         *time.Time `json:"paused_until"`
+	DMFallbackSuggested bool       `json:"dm_fallback_suggested"`
+}
+
+// Queues returns the queue view of each of the workspace's accounts, oldest
+// account first:
+//   - backlog: its Queued and Held runs;
+//   - estimated wait: that of the last greeting in line, i.e. the Queued and
+//     Held runs on private_reply × the seconds per release at the greeting
+//     rate (§8.6); past 24 h the DM fallback is suggested (§3.2);
+//   - greeting rate and ceiling: the private_reply bucket;
+//   - last throttle: the newest throttle event on a greeting (run_events has
+//     no limit_kind; a greeting sent as a DM is rare);
+//   - sent in the last hour: run_steps rows recorded sent;
+//   - webhook_ok: last_subscribed_ok within 2 h;
+//   - paused_until: a future pause on the account's all or private_reply row.
+func (svc *Service) Queues(ctx context.Context, ws int64) ([]Queue, error) {
+	now := svc.d.Clock.Now()
+	rows, err := svc.d.Pool.Query(ctx, `
+		SELECT a.id, a.username, a.token_expires_at, a.last_subscribed_ok,
+			(SELECT count(*) FROM runs r WHERE r.ig_account_id = a.id AND r.state IN ('Queued', 'Held')),
+			(SELECT count(*) FROM runs r WHERE r.ig_account_id = a.id AND r.limit_kind = 'private_reply'
+				AND r.state IN ('Queued', 'Held')),
+			COALESCE(pr.rate, 0), COALESCE(pr.ceiling, 0),
+			(SELECT max(e.at) FROM run_events e JOIN runs r ON r.id = e.run_id
+				WHERE r.ig_account_id = a.id AND e.kind = 'throttle' AND e.step = 'greeting'),
+			(SELECT count(*) FROM run_steps s JOIN runs r ON r.id = s.run_id
+				WHERE r.ig_account_id = a.id AND s.state = 'sent' AND s.done_at > $3),
+			(SELECT max(p.paused_until) FROM rate_buckets p WHERE p.ig_account_id = a.id
+				AND p.limit_kind IN ('all', 'private_reply') AND p.paused_until > $2)
+		FROM ig_accounts a
+		LEFT JOIN rate_buckets pr ON pr.ig_account_id = a.id AND pr.limit_kind = 'private_reply'
+		WHERE a.workspace_id = $1 ORDER BY a.id`, ws, now, now.Add(-time.Hour))
+	if err != nil {
+		return nil, fmt.Errorf("web: queues: %w", err)
+	}
+	out := []Queue{}
+	var q Queue
+	var subscribedOK *time.Time
+	var greetings int64
+	if _, err := pgx.ForEachRow(rows, []any{&q.AccountID, &q.Username, &q.TokenExpiresAt, &subscribedOK, &q.Backlog,
+		&greetings, &q.GreetingRatePerHour, &q.CeilingPerHour, &q.LastThrottleAt, &q.SentLastHour, &q.PausedUntil}, func() error {
+		row := q
+		row.EstimatedWaitS = 0
+		if greetings > 0 && row.GreetingRatePerHour > 0 {
+			row.EstimatedWaitS = waitSeconds(greetings, row.GreetingRatePerHour)
+		}
+		row.DMFallbackSuggested = time.Duration(row.EstimatedWaitS)*time.Second > dmFallbackAfter
+		row.WebhookOK = subscribedOK != nil && !subscribedOK.Before(now.Add(-webhookFresh))
+		out = append(out, row)
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("web: queues: %w", err)
+	}
+	return out, nil
 }

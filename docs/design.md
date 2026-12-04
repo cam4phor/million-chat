@@ -437,6 +437,8 @@ Every rule in §8 was checked against these timelines on 4 Dec 2026, and each on
 | S37 | Greeting-only workflow; run Expired before the link; person DMs the keyword, later comments | DM → no change, run stays Expired; the comment restarts it, outcome `matched` | `advance` row 5, T2 |
 | S38 | Two throttles on one greeting attempt | Two `run_events` rows of kind `throttle` with code 4; one `run_steps` row for the attempt | §8.4 Throttle, §8.6 |
 | S39 | Workflow unpublished, then published again; a person who commented before comments again | Publish sets the workflow active and turns the runs Expired by `unpublish` into Expired by `deadline`; the new comment restarts the run with a new greeting, outcome `matched` | §4.1 item 6, R57, T2 |
+| S40 | The link call returns code 1 ("delivery uncertain", run Failed); the creator presses Replay | A new attempt (attempt + 1) at the link only; greeting and follow check are not sent again; the run finishes Done | §4.1 item 9, §8.4 Uncertain |
+| S41 | "Reset test commenter" while the greeting call is in Calling | Refused ("a message is being sent right now"), nothing changes; the call is recorded. A reset after it deletes the run, keeps the contact and the comment's outcome; the next comment starts a fresh run | §4.1 item 8 |
 
 ## 9. Interfaces and operations
 
@@ -619,6 +621,5 @@ Answered before the build where possible, and at the latest in the first deploy:
 | 4 Dec 2026 | `deletion_requests` (code, ig_account_id, ig_user_id, status, created_at): `/meta/delete` returns a confirmation code whose status page Meta links to (§9.1) |
 | 4 Dec 2026 | `ig_accounts.username`, `picture_url`, `connected_at`: the account picker and queue view show who is connected and since when |
 | 4 Dec 2026 | `workflows.status` also allows `draft` (R56): `POST /api/workflows` creates a draft with `published_at` NULL; publish moves draft, paused or active to active. The router treats draft like unpublished (`no_workflow`); pause, resume and unpublish on a draft answer 409 |
-
 | 4 Dec 2026 | A restart refreshes the run's `steps` copy from the workflow's current `live_steps` (R60): T2 restarting a Failed or Expired run on a new comment, and `advance` row 4 starting a new attempt from a DM keyword. A restart is a new run for the person. Runs in progress and replays keep their own copy (§4.1 item 6) |
 | 4 Dec 2026 | Publishing an `unpublished` workflow is allowed (R57): it becomes active, and its runs Expired by `unpublish` become Expired by `deadline` so a later comment restarts them (S39). The editor's shared-DM-keyword warning lists only active and paused workflows, the ones a DM can pick (R59) |
