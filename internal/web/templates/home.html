@@ -11,10 +11,13 @@
     </li>
     {{end}}
   </ul>
-  <p><a class="button secondary" href="/auth/instagram/start">Connect another Instagram account</a></p>
+  <p><a class="button secondary" href="/auth/instagram/start">Connect with Instagram</a>
+  {{if .Facebook}}<a class="button secondary" href="/auth/facebook/start">Connect with Facebook</a>{{end}}</p>
   {{else}}
   <p>No Instagram account is connected yet.</p>
-  <p><a class="button" href="/auth/instagram/start">Connect Instagram</a></p>
+  <p><a class="button" href="/auth/instagram/start">Connect with Instagram</a>
+  {{if .Facebook}}<a class="button" href="/auth/facebook/start">Connect with Facebook</a>{{end}}</p>
+  {{if .Facebook}}<p class="hint">Connect with Facebook if your Meta app uses Facebook Login, or to send DMs through the Facebook Page linked to the account.</p>{{end}}
   {{end}}
 </section>
 {{end}}

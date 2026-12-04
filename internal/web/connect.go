@@ -41,6 +41,35 @@ func (s *server) redirectURI() string { return s.d.Cfg.AdminURL + "/auth/instagr
 // the same workspace's account replaces the token and lifts only the pause
 // that waits for a reconnect (R53).
 func (svc *Service) Connect(ctx context.Context, ws int64, g meta.TokenGrant, p meta.Profile) (int64, error) {
+	return svc.connect(ctx, ws, p, func(tx pgx.Tx, acct int64) error {
+		if _, err := tx.Exec(ctx, `UPDATE ig_accounts SET login_kind = 'instagram' WHERE id = $1`, acct); err != nil {
+			return fmt.Errorf("set login kind: %w", err)
+		}
+		return store.SaveToken(ctx, tx, svc.d.Box, acct, g.Token, g.ExpiresAt)
+	})
+}
+
+// ConnectFacebook connects the Instagram account linked to Page p with
+// Facebook Login: the Page token becomes the account's token (it has no
+// expiry) and DMs go out through the Page. Otherwise it is Connect.
+func (svc *Service) ConnectFacebook(ctx context.Context, ws int64, p meta.Page) (int64, error) {
+	if p.ID == "" || p.Token == "" {
+		return 0, errors.New("web: connect facebook: page has no id or token")
+	}
+	prof := meta.Profile{IGUserID: p.IGUserID, Username: p.IGUsername, PictureURL: p.IGPictureURL}
+	return svc.connect(ctx, ws, prof, func(tx pgx.Tx, acct int64) error {
+		sealed := svc.d.Box.Seal([]byte(p.Token))
+		if _, err := tx.Exec(ctx, `UPDATE ig_accounts SET login_kind = 'facebook', token_enc = $2, token_expires_at = NULL,
+			page_id = $3, page_name = $4, page_token_enc = $2 WHERE id = $1`, acct, sealed, p.ID, p.Name); err != nil {
+			return fmt.Errorf("save page token: %w", err)
+		}
+		return nil
+	})
+}
+
+// connect is Connect's transaction and subscribe, with save storing the
+// account's credentials inside the transaction.
+func (svc *Service) connect(ctx context.Context, ws int64, p meta.Profile, save func(tx pgx.Tx, acct int64) error) (int64, error) {
 	if p.IGUserID == "" {
 		return 0, errors.New("web: connect: profile has no Instagram user id")
 	}
@@ -65,7 +94,7 @@ func (svc *Service) Connect(ctx context.Context, ws int64, g meta.TokenGrant, p 
 			acct, p.Username, p.PictureURL, now); err != nil {
 			return fmt.Errorf("update account: %w", err)
 		}
-		if err := store.SaveToken(ctx, tx, svc.d.Box, acct, g.Token, g.ExpiresAt); err != nil {
+		if err := save(tx, acct); err != nil {
 			return err
 		}
 		if err := store.CreateBuckets(ctx, tx, acct, now); err != nil {
@@ -183,7 +212,7 @@ func (s *server) connectCallback(w http.ResponseWriter, r *http.Request) {
 	// Single use: the row is deleted whatever happens next. Only the session
 	// that started it can use it.
 	var created time.Time
-	err := s.d.Pool.QueryRow(ctx, `DELETE FROM oauth_states WHERE state = $1 AND session_id = $2 AND ig_account_id IS NULL RETURNING created_at`, state, sess.ID).Scan(&created)
+	err := s.d.Pool.QueryRow(ctx, `DELETE FROM oauth_states WHERE state = $1 AND session_id = $2 AND NOT facebook RETURNING created_at`, state, sess.ID).Scan(&created)
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(http.StatusBadRequest, "The sign-in link was not recognised or was already used.")
 		return

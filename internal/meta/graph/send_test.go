@@ -264,8 +264,8 @@ func TestTokenSourceError(t *testing.T) {
 
 type failSrc struct{}
 
-func (failSrc) Token(context.Context, int64) (string, string, error) {
-	return "", "", errors.New("no token")
+func (failSrc) Token(context.Context, int64) (Cred, error) {
+	return Cred{}, errors.New("no token")
 }
 
 func TestErrors_CutOffBody(t *testing.T) {
@@ -293,7 +293,7 @@ func TestErrors_CutOffBody(t *testing.T) {
 
 type failTok struct{ err error }
 
-func (f failTok) Token(context.Context, int64) (string, string, error) { return "", "", f.err }
+func (f failTok) Token(context.Context, int64) (Cred, error) { return Cred{}, f.err }
 
 // A token that cannot be loaded means no request left: the error says so, so
 // Classify never calls the send delivery-uncertain.

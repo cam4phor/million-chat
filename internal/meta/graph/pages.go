@@ -10,7 +10,7 @@ import (
 )
 
 // fbScope is asked for when no Facebook Login for Business configuration is set.
-const fbScope = "pages_show_list,pages_read_engagement,instagram_basic,instagram_manage_messages,instagram_manage_comments"
+const fbScope = "pages_show_list,pages_read_engagement,pages_manage_metadata,instagram_basic,instagram_manage_messages,instagram_manage_comments"
 
 // PageAuthorizeURL is the Facebook Login dialog for linking a Page.
 func (c *Client) PageAuthorizeURL(state, redirectURI string) string {
@@ -52,7 +52,7 @@ func (c *Client) ExchangePages(ctx context.Context, code, redirectURI string) ([
 	if err != nil {
 		return nil, err
 	}
-	q := url.Values{"fields": {"id,name,access_token,instagram_business_account"}, "limit": {"100"}}
+	q := url.Values{"fields": {"id,name,access_token,instagram_business_account{id,username,profile_picture_url}"}, "limit": {"100"}}
 	raw, err := c.exec(ctx, call{kind: "fb_pages", method: http.MethodGet,
 		url:    c.cfg.FBGraphBase + "/" + c.cfg.Version + "/me/accounts?" + q.Encode(),
 		bearer: long, redact: []string{long}})
@@ -65,7 +65,9 @@ func (c *Client) ExchangePages(ctx context.Context, code, redirectURI string) ([
 			Name        string `json:"name"`
 			AccessToken string `json:"access_token"`
 			IG          *struct {
-				ID string `json:"id"`
+				ID         string `json:"id"`
+				Username   string `json:"username"`
+				PictureURL string `json:"profile_picture_url"`
 			} `json:"instagram_business_account"`
 		} `json:"data"`
 	}
@@ -79,7 +81,7 @@ func (c *Client) ExchangePages(ctx context.Context, code, redirectURI string) ([
 		}
 		p := meta.Page{ID: d.ID, Name: d.Name, Token: d.AccessToken}
 		if d.IG != nil {
-			p.IGUserID = d.IG.ID
+			p.IGUserID, p.IGUsername, p.IGPictureURL = d.IG.ID, d.IG.Username, d.IG.PictureURL
 		}
 		pages = append(pages, p)
 	}

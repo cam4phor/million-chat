@@ -3,11 +3,16 @@
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 <section class="card">
   <h2>Instagram accounts</h2>
-  <p><a class="button secondary" href="/auth/instagram/start">Connect Instagram</a></p>
+  <p><a class="button secondary" href="/auth/instagram/start">Connect with Instagram</a>
+  {{if .Facebook}}<a class="button secondary" href="/auth/facebook/start">Connect with Facebook</a>{{end}}</p>
   {{range .Data}}
   <div class="account-settings">
     <h3>{{.Username}} {{if ne .Status "active"}}<span class="badge status-{{.Status}}">{{.Status}}</span>{{end}}</h3>
+    {{if eq .LoginKind "facebook"}}
+    <p>Connected with Facebook{{if .PageName}} through the Page <strong>{{.PageName}}</strong>. DMs go out through this Page, and its token does not expire{{end}}.</p>
+    {{else}}
     <p>Token expires: {{if .TokenExpiresAt}}{{.TokenExpiresAt.Format "2 Jan 2006"}}{{else}}not connected{{end}}</p>
+    {{end}}
     <form method="post" action="/settings/accounts/{{.ID}}/ceiling">
       <input type="hidden" name="csrf" value="{{$.CSRF}}">
       <label>Greeting ceiling (per hour, 100 to 750)
@@ -16,7 +21,7 @@
       <p class="hint">The most greetings sent per hour. Current rate: {{printf "%.0f" .Rate}} per hour.</p>
       <button type="submit">Save</button>
     </form>
-    {{if .CanLinkPage}}
+    {{if and .CanLinkPage (eq .LoginKind "instagram")}}
     {{if .PageName}}
     <p>Facebook Page: <strong>{{.PageName}}</strong>. DMs go out through this Page.</p>
     <form method="post" action="/settings/accounts/{{.ID}}/page/unlink" class="inline">

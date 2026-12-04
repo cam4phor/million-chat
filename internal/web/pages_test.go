@@ -62,7 +62,7 @@ func TestHome_AccountsOrConnect(t *testing.T) {
 	a.exec(t, `DELETE FROM rate_buckets`)
 	a.exec(t, `DELETE FROM ig_accounts`)
 	body = a.get("/").Body.String()
-	if !strings.Contains(body, "Connect Instagram") || !strings.Contains(body, "/auth/instagram/start") {
+	if !strings.Contains(body, "Connect with Instagram") || !strings.Contains(body, "/auth/instagram/start") {
 		t.Errorf("empty home lacks the Connect button: %s", body)
 	}
 }

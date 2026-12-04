@@ -44,7 +44,7 @@ func (svc *Service) LinkPage(ctx context.Context, ws, acct int64, pages []meta.P
 // UnlinkPage removes the account's Page; DMs go back to the Instagram token.
 func (svc *Service) UnlinkPage(ctx context.Context, ws, acct int64) error {
 	var one int
-	err := svc.d.Pool.QueryRow(ctx, `SELECT 1 FROM ig_accounts WHERE id = $1 AND workspace_id = $2`, acct, ws).Scan(&one)
+	err := svc.d.Pool.QueryRow(ctx, `SELECT 1 FROM ig_accounts WHERE id = $1 AND workspace_id = $2 AND login_kind = 'instagram'`, acct, ws).Scan(&one)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -58,7 +58,7 @@ func (svc *Service) UnlinkPage(ctx context.Context, ws, acct int64) error {
 func (svc *Service) linkableAccount(ctx context.Context, ws, acct int64) (string, error) {
 	var igUserID string
 	err := svc.d.Pool.QueryRow(ctx, `SELECT ig_user_id FROM ig_accounts
-		WHERE id = $1 AND workspace_id = $2 AND status IN ('active', 'unsubscribed')`, acct, ws).Scan(&igUserID)
+		WHERE id = $1 AND workspace_id = $2 AND status IN ('active', 'unsubscribed') AND login_kind = 'instagram'`, acct, ws).Scan(&igUserID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -68,26 +68,36 @@ func (svc *Service) linkableAccount(ctx context.Context, ws, acct int64) (string
 	return igUserID, nil
 }
 
-// pageStart is GET /auth/facebook/start?account=ID: it stores a state bound
-// to this session and account, then sends the browser to Facebook Login.
+// pageStart is GET /auth/facebook/start: Connect with Facebook. With
+// ?account=ID it instead links a Page to that Instagram Login account. It
+// stores a state bound to this session (and account), then sends the browser
+// to Facebook Login.
 func (s *server) pageStart(w http.ResponseWriter, r *http.Request) {
 	sess, _ := FromContext(r.Context())
-	acct, err := strconv.ParseInt(r.URL.Query().Get("account"), 10, 64)
-	if s.d.Pages == nil || err != nil {
+	if s.d.Pages == nil {
 		s.notFound(w, sess)
 		return
 	}
-	if _, err := s.svc.linkableAccount(r.Context(), sess.WorkspaceID, acct); err != nil {
-		s.failure(w, sess, "link page", err)
-		return
+	var acct *int64
+	if a := r.URL.Query().Get("account"); a != "" {
+		id, err := strconv.ParseInt(a, 10, 64)
+		if err != nil {
+			s.notFound(w, sess)
+			return
+		}
+		if _, err := s.svc.linkableAccount(r.Context(), sess.WorkspaceID, id); err != nil {
+			s.failure(w, sess, "link page", err)
+			return
+		}
+		acct = &id
 	}
 	now := s.d.Clock.Now()
 	state := randomHex(32)
-	err = store.InTx(r.Context(), s.d.Pool, func(tx pgx.Tx) error {
+	err := store.InTx(r.Context(), s.d.Pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(r.Context(), `DELETE FROM oauth_states WHERE created_at < $1`, now.Add(-stateTTL)); err != nil {
 			return err
 		}
-		_, err := tx.Exec(r.Context(), `INSERT INTO oauth_states (state, session_id, created_at, ig_account_id) VALUES ($1, $2, $3, $4)`,
+		_, err := tx.Exec(r.Context(), `INSERT INTO oauth_states (state, session_id, created_at, ig_account_id, facebook) VALUES ($1, $2, $3, $4, true)`,
 			state, sess.ID, now, acct)
 		return err
 	})
@@ -117,9 +127,9 @@ func (s *server) pageCallback(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "The sign-in link was missing or not valid.")
 		return
 	}
-	var acct int64
+	var acct *int64
 	var created time.Time
-	err := s.d.Pool.QueryRow(ctx, `DELETE FROM oauth_states WHERE state = $1 AND session_id = $2 AND ig_account_id IS NOT NULL
+	err := s.d.Pool.QueryRow(ctx, `DELETE FROM oauth_states WHERE state = $1 AND session_id = $2 AND facebook
 		RETURNING created_at, ig_account_id`, state, sess.ID).Scan(&created, &acct)
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(http.StatusBadRequest, "The sign-in link was not recognised or was already used.")
@@ -149,7 +159,11 @@ func (s *server) pageCallback(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadGateway, "Facebook would not accept the sign-in code, or we could not read your Pages.")
 		return
 	}
-	p, err := s.svc.LinkPage(ctx, sess.WorkspaceID, acct, pages)
+	if acct == nil {
+		s.connectPages(w, r, sess, pages, fail)
+		return
+	}
+	p, err := s.svc.LinkPage(ctx, sess.WorkspaceID, *acct, pages)
 	switch {
 	case errors.Is(err, ErrNoLinkedPage):
 		fail(http.StatusConflict, "None of the Facebook Pages you gave access to is linked to this Instagram account. "+
@@ -159,11 +173,11 @@ func (s *server) pageCallback(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusNotFound, "This Instagram account is no longer connected.")
 		return
 	case err != nil:
-		slog.Error("web: link page", "account", acct, "err", err)
+		slog.Error("web: link page", "account", *acct, "err", err)
 		fail(http.StatusInternalServerError, "Something went wrong on our side.")
 		return
 	}
-	slog.Info("web: facebook page linked", "account", acct, "page", p.ID)
+	slog.Info("web: facebook page linked", "account", *acct, "page", p.ID)
 	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 }
 
@@ -180,4 +194,36 @@ func (s *server) unlinkPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/settings", http.StatusSeeOther)
+}
+
+// connectPages connects, with Facebook Login, every Instagram account linked
+// to one of pages. Accounts that another workspace owns are skipped; the
+// browser goes home if at least one connected.
+func (s *server) connectPages(w http.ResponseWriter, r *http.Request, sess Session, pages []meta.Page, fail func(int, string)) {
+	var connected, elsewhere int
+	for _, p := range pages {
+		if p.IGUserID == "" {
+			continue
+		}
+		_, err := s.svc.ConnectFacebook(r.Context(), sess.WorkspaceID, p)
+		switch {
+		case err == nil:
+			connected++
+		case errors.Is(err, ErrConnectedElsewhere) || errors.Is(err, ErrUsedElsewhere):
+			elsewhere++
+		default:
+			slog.Error("web: connect facebook", "page", p.ID, "err", err)
+			fail(http.StatusInternalServerError, "Something went wrong on our side.")
+			return
+		}
+	}
+	switch {
+	case connected > 0:
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	case elsewhere > 0:
+		fail(http.StatusConflict, "This Instagram account is connected to another workspace. Disconnect it there first.")
+	default:
+		fail(http.StatusConflict, "None of the Facebook Pages you gave access to has an Instagram professional account linked. "+
+			"Link the Instagram account to its Page in Meta Business Suite, then connect again and select that Page.")
+	}
 }

@@ -339,7 +339,7 @@ func (s *server) showSettings(w http.ResponseWriter, r *http.Request, sess Sessi
 		views[i] = settingsAccount{AccountInfo: a, Ceiling: by[a.ID].CeilingPerHour, Rate: by[a.ID].GreetingRatePerHour,
 			CanLinkPage: s.d.Pages != nil}
 	}
-	s.render(w, status, "settings", pageData{Title: "Settings", CSRF: sess.CSRF, SignedIn: true, Error: notice, Data: views})
+	s.render(w, status, "settings", pageData{Title: "Settings", CSRF: sess.CSRF, SignedIn: true, Error: notice, Data: views, Facebook: s.d.Pages != nil})
 }
 
 func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {

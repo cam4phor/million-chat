@@ -107,9 +107,11 @@ type Pages interface {
 	ExchangePages(ctx context.Context, code, redirectURI string) ([]Page, error)
 }
 
-// Page is a Facebook Page and the Instagram account linked to it ("" if none).
+// Page is a Facebook Page and the Instagram account linked to it (IGUserID
+// "" if none) with that account's username and picture.
 type Page struct {
 	ID, Name, Token, IGUserID string
+	IGUsername, IGPictureURL  string
 }
 
 // Reel is one reel as listed for the reel picker.

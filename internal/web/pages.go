@@ -151,7 +151,7 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 	for i, a := range accounts {
 		views[i] = accountView{a, "/accounts/" + strconv.FormatInt(a.ID, 10) + "/reels"}
 	}
-	s.render(w, http.StatusOK, "home", pageData{Title: "Accounts", CSRF: sess.CSRF, SignedIn: true, Data: views})
+	s.render(w, http.StatusOK, "home", pageData{Title: "Accounts", CSRF: sess.CSRF, SignedIn: true, Data: views, Facebook: s.d.Pages != nil})
 }
 
 type reelCard struct {

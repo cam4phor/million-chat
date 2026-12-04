@@ -86,7 +86,7 @@ func (c *Client) send(ctx context.Context, kind string, acct int64, rcpt recipie
 		}
 		return meta.Result{MessageID: messageID(kind, raw)}, nil
 	}
-	raw, err := c.post(ctx, kind, acct, func(ig string) string { return ig + "/messages" }, body)
+	raw, err := c.post(ctx, kind, acct, func(cr Cred) string { return cr.IGUserID + "/messages" }, body)
 	if err != nil {
 		return meta.Result{}, err
 	}
@@ -105,7 +105,7 @@ func (c *Client) SendDM(ctx context.Context, acct int64, igUserID string, m meta
 
 // PublicReply posts a public reply under a comment.
 func (c *Client) PublicReply(ctx context.Context, acct int64, commentID, text string) (meta.Result, error) {
-	raw, err := c.post(ctx, "public_reply", acct, func(string) string { return commentID + "/replies" },
+	raw, err := c.post(ctx, "public_reply", acct, func(Cred) string { return commentID + "/replies" },
 		struct {
 			Message string `json:"message"`
 		}{text})

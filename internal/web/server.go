@@ -152,6 +152,8 @@ type pageData struct {
 	SignedIn bool
 	Error    string
 	Data     any
+	// Facebook shows Connect with Facebook (the Pages client is set).
+	Facebook bool
 }
 
 // parsePages builds one template set per page: layout.html plus the page.

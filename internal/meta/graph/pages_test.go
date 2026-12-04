@@ -28,8 +28,8 @@ type pageSrc struct {
 	dropped int
 }
 
-func (*pageSrc) Token(context.Context, int64) (string, string, error) {
-	return testIGID, testToken, nil
+func (*pageSrc) Token(context.Context, int64) (Cred, error) {
+	return Cred{IGUserID: testIGID, Token: testToken}, nil
 }
 
 func (p *pageSrc) PageToken(context.Context, int64) (string, string, error) {
@@ -244,7 +244,7 @@ func TestExchangePages(t *testing.T) {
 				t.Errorf("pages call auth = %q query = %q", r.Header.Get("Authorization"), r.URL.RawQuery)
 			}
 			w.Write([]byte(`{"data":[
-				{"id":"P1","name":"Shop","access_token":"PT1","instagram_business_account":{"id":"1784"}},
+				{"id":"P1","name":"Shop","access_token":"PT1","instagram_business_account":{"id":"1784","username":"shop","profile_picture_url":"https://img/p.jpg"}},
 				{"id":"P2","name":"Other","access_token":"PT2"},
 				{"id":"P3","name":"No token"}]}`))
 		default:
@@ -257,7 +257,7 @@ func TestExchangePages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []meta.Page{{ID: "P1", Name: "Shop", Token: "PT1", IGUserID: "1784"}, {ID: "P2", Name: "Other", Token: "PT2"}}
+	want := []meta.Page{{ID: "P1", Name: "Shop", Token: "PT1", IGUserID: "1784", IGUsername: "shop", IGPictureURL: "https://img/p.jpg"}, {ID: "P2", Name: "Other", Token: "PT2"}}
 	if len(pages) != 2 || pages[0] != want[0] || pages[1] != want[1] {
 		t.Fatalf("pages = %+v", pages)
 	}

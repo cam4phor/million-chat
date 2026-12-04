@@ -50,9 +50,19 @@ func (c Config) LogValue() slog.Value {
 		slog.String("FBGraphBase", c.FBGraphBase), slog.String("FBOAuthURL", c.FBOAuthURL), slog.String("FBConfigID", c.FBConfigID))
 }
 
-// TokenSource returns the account's ig_user_id and plaintext access token.
+// Cred is how one account calls Meta.
+type Cred struct {
+	IGUserID, Token string
+	// Facebook marks an account connected with Facebook Login: Token is the
+	// linked Page's token, every call goes to FBGraphBase, and the Page
+	// (PageID) owns the account's conversations and webhook subscription.
+	Facebook bool
+	PageID   string
+}
+
+// TokenSource returns the account's credentials with the plaintext token.
 type TokenSource interface {
-	Token(ctx context.Context, acct int64) (igUserID, token string, err error)
+	Token(ctx context.Context, acct int64) (Cred, error)
 }
 
 // PageTokenSource is optional on a TokenSource: the account's linked Facebook
@@ -182,8 +192,8 @@ func (c *Client) exec(ctx context.Context, k call) ([]byte, error) {
 
 // authed runs a call as account acct: the token comes from the TokenSource and
 // is sent as a bearer. url builds the request URL from the account's ig_user_id.
-func (c *Client) authed(ctx context.Context, kind, method string, acct int64, url func(igUserID string) string, ctype string, body []byte) ([]byte, error) {
-	igUserID, token, err := c.ts.Token(ctx, acct)
+func (c *Client) authed(ctx context.Context, kind, method string, acct int64, url func(cr Cred) string, ctype string, body []byte) ([]byte, error) {
+	cr, err := c.ts.Token(ctx, acct)
 	if err != nil {
 		// No request was made. A missing or unreadable token will not come
 		// back by itself (LoadToken already paused an unreadable one); any
@@ -191,23 +201,40 @@ func (c *Client) authed(ctx context.Context, kind, method string, acct int64, ur
 		return nil, &meta.NotSentError{Err: err,
 			Retryable: !errors.Is(err, store.ErrNoToken) && !errors.Is(err, store.ErrTokenUnreadable)}
 	}
-	return c.exec(ctx, call{kind: kind, method: method, url: url(igUserID), ctype: ctype, body: body,
-		bearer: token, redact: []string{token}})
+	u := url(cr)
+	if u == "" {
+		return nil, errForeignNext
+	}
+	return c.exec(ctx, call{kind: kind, method: method, url: u, ctype: ctype, body: body,
+		bearer: cr.Token, redact: []string{cr.Token}})
 }
 
 // post sends body as JSON to {GraphBase}/{Version}/{path}.
-func (c *Client) post(ctx context.Context, kind string, acct int64, path func(igUserID string) string, body any) ([]byte, error) {
+func (c *Client) post(ctx context.Context, kind string, acct int64, path func(cr Cred) string, body any) ([]byte, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-	return c.authed(ctx, kind, http.MethodPost, acct, func(ig string) string { return c.versioned(path(ig)) },
+	return c.authed(ctx, kind, http.MethodPost, acct, func(cr Cred) string { return c.versionedFor(cr, path(cr)) },
 		"application/json", payload)
 }
 
 // versioned is {GraphBase}/{Version}/{path}.
 func (c *Client) versioned(path string) string {
 	return c.cfg.GraphBase + "/" + c.cfg.Version + "/" + path
+}
+
+// base is the Graph host the account's token belongs to.
+func (c *Client) base(cr Cred) string {
+	if cr.Facebook {
+		return c.cfg.FBGraphBase
+	}
+	return c.cfg.GraphBase
+}
+
+// versionedFor is {base}/{Version}/{path} for the account.
+func (c *Client) versionedFor(cr Cred, path string) string {
+	return c.base(cr) + "/" + c.cfg.Version + "/" + path
 }
 
 // messageID reads message_id (or id, which the replies edge returns) from a 2xx

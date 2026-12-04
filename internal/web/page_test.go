@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/million-chat/mc/internal/meta"
 	"github.com/million-chat/mc/internal/store"
@@ -181,5 +182,91 @@ func TestDisconnect_UnlinksPage(t *testing.T) {
 	sess, _ := c.signIn(t)
 	if rec := c.pageStart(sess, strconv.FormatInt(acct, 10)); rec.Code != http.StatusNotFound {
 		t.Errorf("start on a disconnected account = %d", rec.Code)
+	}
+}
+
+var fbPage = meta.Page{ID: "P-shop", Name: "Shop Page", Token: "EAA-shop-page-token", IGUserID: igUserID,
+	IGUsername: igProfile, IGPictureURL: "https://img.test/p.jpg"}
+
+func (c *cenv) facebookState(t *testing.T, sess *http.Cookie) string {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/auth/facebook/start", nil)
+	r.AddCookie(sess)
+	rec := c.do(r)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("start = %d %s", rec.Code, rec.Body)
+	}
+	loc, _ := url.Parse(rec.Header().Get("Location"))
+	if loc.Query().Get("redirect_uri") != pageCallbackURL {
+		t.Fatalf("redirect = %s", loc)
+	}
+	return loc.Query().Get("state")
+}
+
+func TestConnectFacebook_Flow(t *testing.T) {
+	c := newConnectEnv(t)
+	sess, _ := c.signIn(t)
+	c.fake.SetPages(meta.Page{ID: "P-none", Name: "No IG", Token: "EAA-x"}, fbPage)
+	rec := c.pageCallback(sess, "code=fb-code&state="+c.facebookState(t, sess))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+		t.Fatalf("callback = %d %s", rec.Code, rec.Body)
+	}
+	var acct int64
+	var kind, user, status string
+	var exp *time.Time
+	var enc []byte
+	if err := c.pool.QueryRow(context.Background(), `SELECT id, login_kind, username, status, token_expires_at, token_enc
+		FROM ig_accounts WHERE ig_user_id = $1`, igUserID).Scan(&acct, &kind, &user, &status, &exp, &enc); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "facebook" || user != igProfile || status != "active" || exp != nil || bytes.Contains(enc, []byte(fbPage.Token)) {
+		t.Fatalf("account = %s %s %s exp %v", kind, user, status, exp)
+	}
+	tok, _, err := store.LoadToken(context.Background(), c.pool, c.box, acct, t0)
+	if err != nil || tok != fbPage.Token {
+		t.Fatalf("token = %q %v", tok, err)
+	}
+	if id, ptok, err := store.LoadPageToken(context.Background(), c.pool, c.box, acct); err != nil || id != fbPage.ID || ptok != fbPage.Token {
+		t.Fatalf("page = %q %q %v", id, ptok, err)
+	}
+	if c.subscribeCalls() != 1 {
+		t.Errorf("subscribe calls = %d", c.subscribeCalls())
+	}
+	body := c.settings(sess)
+	if !strings.Contains(body, "Connected with Facebook") || strings.Contains(body, "Unlink Page") ||
+		strings.Contains(body, "/auth/facebook/start?account=") {
+		t.Fatalf("settings for a Facebook account: %s", body)
+	}
+	// Page linking and unlinking are for Instagram Login accounts only.
+	if rec := c.pageStart(sess, strconv.FormatInt(acct, 10)); rec.Code != http.StatusNotFound {
+		t.Errorf("link page on a Facebook account = %d", rec.Code)
+	}
+}
+
+func TestConnectFacebook_NoInstagramOnAnyPage(t *testing.T) {
+	c := newConnectEnv(t)
+	sess, _ := c.signIn(t)
+	c.fake.SetPages(meta.Page{ID: "P-none", Name: "No IG", Token: "EAA-x"})
+	rec := c.pageCallback(sess, "code=fb-code&state="+c.facebookState(t, sess))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Meta Business Suite") {
+		t.Fatalf("callback = %d %s", rec.Code, rec.Body)
+	}
+	if n := c.count(t, `SELECT count(*) FROM ig_accounts`); n != 0 {
+		t.Error("an account was created")
+	}
+}
+
+func TestConnect_InstagramAfterFacebookSwitchesKind(t *testing.T) {
+	c := newConnectEnv(t)
+	acct, err := c.svc.ConnectFacebook(context.Background(), c.ws, fbPage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.svc.Connect(context.Background(), c.ws, c.grant(), c.profile()); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.count(t, `SELECT count(*) FROM ig_accounts WHERE id = $1 AND login_kind = 'instagram' AND token_expires_at IS NOT NULL
+		AND page_id = $2`, acct, fbPage.ID); n != 1 {
+		t.Error("reconnect with Instagram did not switch the kind or dropped the linked Page")
 	}
 }
