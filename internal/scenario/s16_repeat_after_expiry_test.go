@@ -13,11 +13,12 @@ func TestS16_RepeatAfterExpiry(t *testing.T) {
 		run := w.RunOf(wf, "ann")
 		w.exec(`UPDATE runs SET state = 'Expired', expired_by = 'deadline' WHERE id = $1`, run.ID)
 		w.Clock.Advance(time.Hour)
+		restartAt := w.Clock.Now()
 		second := w.Comment(acct, media, "ann", "LINK")
 		after := w.RunOf(wf, "ann")
 		if after.CommentID == nil || *after.CommentID != second || after.Attempt != 2 ||
 			after.Step != "greeting" || after.State != "Queued" || after.ExpiredBy != "" ||
-			!after.CreatedAt.Equal(run.CreatedAt) {
+			!after.CreatedAt.Equal(restartAt) {
 			t.Fatalf("run = %+v", after)
 		}
 		if got := w.Outcome(second); got != "matched" {
@@ -33,8 +34,10 @@ func TestS16_RepeatAfterExpiry(t *testing.T) {
 		w, acct, wf, media, _ := repeatSetup(t)
 		run := w.RunOf(wf, "ann")
 		w.exec(`UPDATE runs SET state = 'Failed' WHERE id = $1`, run.ID)
+		w.Clock.Advance(time.Hour)
 		second := w.Comment(acct, media, "ann", "LINK")
-		if after := w.RunOf(wf, "ann"); *after.CommentID != second || after.Attempt != 2 || after.State != "Queued" {
+		if after := w.RunOf(wf, "ann"); *after.CommentID != second || after.Attempt != 2 || after.State != "Queued" ||
+			!after.CreatedAt.After(run.CreatedAt) {
 			t.Fatalf("run = %+v", after)
 		}
 	})

@@ -179,11 +179,11 @@ func (w *RouteWorker) repeat(ctx context.Context, tx pgx.Tx, now time.Time, comm
 			return fmt.Errorf("route: run %d has no steps", r.ID)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE runs SET comment_id = $2, attempt = attempt + 1, expired_by = '',
-			call_started_at = NULL, button_sent_at = NULL WHERE id = $1`, r.ID, commentID); err != nil {
+			call_started_at = NULL, button_sent_at = NULL, created_at = $3 WHERE id = $1`, r.ID, commentID, now); err != nil {
 			return fmt.Errorf("route: restart run %d: %w", r.ID, err)
 		}
 		r.Attempt++
-		r.ExpiredBy, r.CallStartedAt, r.ButtonSentAt = "", nil, nil
+		r.ExpiredBy, r.CallStartedAt, r.ButtonSentAt, r.CreatedAt = "", nil, nil, now // R18: back of the line
 		if err := engine.Enqueue(ctx, tx, w.clk, r, first); err != nil {
 			return err
 		}
