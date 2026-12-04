@@ -183,7 +183,7 @@ func enqueueNext(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, 
 	if !ok {
 		return markDone(ctx, tx, r)
 	}
-	return Enqueue(ctx, tx, clk, r, next)
+	return enterOrStop(ctx, tx, clk, r, next)
 }
 
 func markDone(ctx context.Context, tx pgx.Tx, r *model.Run) error {

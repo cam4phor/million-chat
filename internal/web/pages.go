@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/model"
 )
 
@@ -252,8 +253,9 @@ type slotView struct {
 	N                                          int
 	Kind                                       string
 	Text, ButtonTitle, AskText, DoneTitle, URL string
-	Retries                                    int // sends again when the result is unknown
-	MaxAsks                                    int // follow gate: times to ask, at least 1
+	Retries                                    int    // sends again when the result is unknown
+	MaxAsks                                    int    // follow gate: times to ask, at least 1
+	IfNotFollowing                             string // follow gate: "stop" or "continue"
 }
 
 // stepConfig is the union of every step kind's config fields.
@@ -265,19 +267,20 @@ type stepConfig struct {
 	URL         string `json:"url"`
 	Retries     int    `json:"retries"`
 	MaxAsks     int    `json:"max_asks"`
+	IfNot       string `json:"if_not_following"`
 }
 
 func slotsFrom(steps []model.StepSpec) []slotView {
 	slots := make([]slotView, editorSlots)
 	for i := range slots {
-		slots[i].N, slots[i].MaxAsks = i+1, 1
+		slots[i].N, slots[i].MaxAsks, slots[i].IfNotFollowing = i+1, 1, engine.IfNotFollowingStop
 		if i >= len(steps) {
 			continue
 		}
 		var c stepConfig
 		_ = json.Unmarshal(steps[i].Config, &c)
 		slots[i] = slotView{N: i + 1, Kind: steps[i].Kind, Text: c.Text, ButtonTitle: c.ButtonTitle, AskText: c.AskText, DoneTitle: c.DoneTitle, URL: c.URL,
-			Retries: c.Retries, MaxAsks: max(1, c.MaxAsks)}
+			Retries: c.Retries, MaxAsks: max(1, c.MaxAsks), IfNotFollowing: ifNot(c.IfNot)}
 	}
 	return slots
 }
@@ -294,6 +297,9 @@ func configFor(sl slotView) json.RawMessage {
 		v = map[string]any{"ask_text": sl.AskText, "done_title": sl.DoneTitle}
 		if sl.MaxAsks != 1 {
 			v["max_asks"] = sl.MaxAsks
+		}
+		if sl.IfNotFollowing == engine.IfNotFollowingContinue {
+			v["if_not_following"] = engine.IfNotFollowingContinue
 		}
 	default:
 		v = map[string]any{"text": sl.Text, "url": sl.URL}
@@ -367,7 +373,8 @@ func parseEditor(r *http.Request) (DraftUpdate, string, []slotView) {
 		slots[i] = slotView{N: i + 1, Kind: r.PostFormValue(p + "kind"), Text: r.PostFormValue(p + "text"),
 			ButtonTitle: r.PostFormValue(p + "button_title"), AskText: r.PostFormValue(p + "ask_text"),
 			DoneTitle: r.PostFormValue(p + "done_title"), URL: r.PostFormValue(p + "url"),
-			Retries: formInt(r, p+"retries", 0), MaxAsks: formInt(r, p+"max_asks", 1)}
+			Retries: formInt(r, p+"retries", 0), MaxAsks: formInt(r, p+"max_asks", 1),
+			IfNotFollowing: ifNot(r.PostFormValue(p + "if_not_following"))}
 		if slots[i].Kind != "" {
 			u.DraftSteps = append(u.DraftSteps, model.StepSpec{Kind: slots[i].Kind, Config: configFor(slots[i])})
 		}
@@ -520,4 +527,12 @@ func formInt(r *http.Request, name string, def int) int {
 		return def
 	}
 	return n
+}
+
+// ifNot is the follow gate ending: "continue" only when chosen, else "stop".
+func ifNot(v string) string {
+	if v == engine.IfNotFollowingContinue {
+		return v
+	}
+	return engine.IfNotFollowingStop
 }

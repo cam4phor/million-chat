@@ -183,7 +183,7 @@ func TestAdvance_Table(t *testing.T) {
 			step, want model.Step
 			ev         engine.Event
 		}{
-			{"follow_ask dm", model.StepFollowAsk, model.StepLink, dm},
+			{"follow_ask dm", model.StepFollowAsk, model.StepFollowCheck, dm}, // a required gate checks again
 			{"greeting picker", model.StepGreeting, model.StepFollowCheck, picker},
 		} {
 			t.Run(c.name, func(t *testing.T) {

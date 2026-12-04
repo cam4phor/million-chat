@@ -243,7 +243,7 @@ func ApplyDeadlineRule(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model
 		if next == "" {
 			return markDone(ctx, tx, r)
 		}
-		return Enqueue(ctx, tx, clk, r, next)
+		return enterOrStop(ctx, tx, clk, r, next)
 	}
 	return expire(ctx, tx, r, "deadline") // follow ask, link
 }
@@ -331,7 +331,7 @@ func enterNext(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, fo
 	if !ok {
 		return markDone(ctx, tx, r)
 	}
-	return Enqueue(ctx, tx, clk, r, next)
+	return enterOrStop(ctx, tx, clk, r, next)
 }
 
 func setState(ctx context.Context, tx pgx.Tx, r *model.Run, state model.State) error {

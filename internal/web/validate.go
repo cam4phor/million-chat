@@ -68,7 +68,8 @@ func validateDraft(steps []model.StepSpec, keywords []string, dmKeyword string) 
 		}
 		var o struct {
 			Retries *int `json:"retries"`
-			MaxAsks *int `json:"max_asks"`
+			MaxAsks *int    `json:"max_asks"`
+			IfNot   *string `json:"if_not_following"`
 		}
 		if json.Unmarshal(s.Config, &o) == nil {
 			if o.Retries != nil && (*o.Retries < 0 || *o.Retries > engine.MaxStepRetries) {
@@ -76,6 +77,9 @@ func validateDraft(steps []model.StepSpec, keywords []string, dmKeyword string) 
 			}
 			if o.MaxAsks != nil && s.Kind == "follow_gate" && (*o.MaxAsks < 1 || *o.MaxAsks > engine.MaxFollowAsks) {
 				add(s.Kind, fmt.Sprintf("times to ask is 1 to %d", engine.MaxFollowAsks))
+			}
+			if o.IfNot != nil && s.Kind == "follow_gate" && *o.IfNot != engine.IfNotFollowingStop && *o.IfNot != engine.IfNotFollowingContinue {
+				add(s.Kind, `if they don't follow must be "stop" or "continue"`)
 			}
 		}
 	}

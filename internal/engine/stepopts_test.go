@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -26,57 +27,103 @@ func (f *fixture) sendOnce(t *testing.T, step model.Step, kind model.LimitKind, 
 	f.run = f.load(t)
 }
 
-func TestFollowGate_AsksUpToMaxAsks(t *testing.T) {
-	f := newFixture(t, "active", &openWindow, `[{"kind":"greeting"},{"kind":"follow_gate","config":{"max_asks":2}},{"kind":"link"}]`)
-	f.callable(t, model.StepFollowAsk, model.LimitSendAPI)
-	tap := engine.Event{Kind: "tap", Step: model.StepFollowAsk}
+const gateSteps = `[{"kind":"greeting"},{"kind":"follow_gate","config":%s},{"kind":"link"}]`
 
+// askAndTap sends one follow ask and taps its Done button.
+func (f *fixture) askAndTap(t *testing.T) {
+	t.Helper()
 	f.sendOnce(t, model.StepFollowAsk, model.LimitSendAPI, model.Outcome{Kind: "Next"})
 	if f.run.State != model.StateWaiting {
-		t.Fatalf("after ask 1: %s", f.run.State)
+		t.Fatalf("after ask: %s", f.run.State)
 	}
-	f.advance(t, tap)
-	if r := f.load(t); r.Step != model.StepFollowCheck {
-		t.Fatalf("after tap 1: step %s, want a new follow check", r.Step)
-	}
-	// The check says no: ask again.
-	f.run = f.load(t)
-	no := false
-	f.sendOnce(t, model.StepFollowCheck, model.LimitProfileRead, model.Outcome{Kind: "Next", Followed: &no})
-	if f.run.Step != model.StepFollowAsk {
-		t.Fatalf("after check 2: step %s, want follow_ask", f.run.Step)
-	}
-	f.sendOnce(t, model.StepFollowAsk, model.LimitSendAPI, model.Outcome{Kind: "Next"})
-	f.advance(t, tap)
-	if r := f.load(t); r.Step != model.StepLink {
-		t.Fatalf("after ask 2 tapped: step %s, want link", r.Step)
-	}
-}
-
-func TestFollowGate_DefaultAsksOnce(t *testing.T) {
-	f := newFixture(t, "active", &openWindow, defaultSteps)
-	f.callable(t, model.StepFollowAsk, model.LimitSendAPI)
-	f.sendOnce(t, model.StepFollowAsk, model.LimitSendAPI, model.Outcome{Kind: "Next"})
 	f.advance(t, engine.Event{Kind: "tap", Step: model.StepFollowAsk})
-	if r := f.load(t); r.Step != model.StepLink {
-		t.Fatalf("step %s, want link", r.Step)
+	f.run = f.load(t)
+}
+
+// check runs one follow check with the given answer.
+func (f *fixture) check(t *testing.T, follows bool) {
+	t.Helper()
+	f.sendOnce(t, model.StepFollowCheck, model.LimitProfileRead, model.Outcome{Kind: "Next", Followed: &follows})
+}
+
+func gateFixture(t *testing.T, cfg string) *fixture {
+	f := newFixture(t, "active", &openWindow, fmt.Sprintf(gateSteps, cfg))
+	f.callable(t, model.StepFollowAsk, model.LimitSendAPI)
+	return f
+}
+
+func TestFollowGate_StopsWhenStillNotFollowing(t *testing.T) {
+	f := gateFixture(t, `{"max_asks":2}`)
+	f.askAndTap(t)
+	if f.run.Step != model.StepFollowCheck {
+		t.Fatalf("after tap 1: step %s, want a new check", f.run.Step)
+	}
+	f.check(t, false)
+	if f.run.Step != model.StepFollowAsk {
+		t.Fatalf("after check 1: step %s, want ask 2", f.run.Step)
+	}
+	f.askAndTap(t)
+	if f.run.Step != model.StepFollowCheck {
+		t.Fatalf("after tap 2: step %s, want a last check", f.run.Step)
+	}
+	f.check(t, false)
+	if f.run.State != model.StateExpired || f.run.ExpiredBy != "not_following" {
+		t.Fatalf("run = %s by %q, want Expired by not_following", f.run.State, f.run.ExpiredBy)
+	}
+	if st, _ := f.ledgerRow(t, model.StepLink, f.run.Attempt); st != "" {
+		t.Fatalf("link ledger = %q, want no link", st)
 	}
 }
 
-func TestFollowGate_NoCheckSlotAfterLastAskSendsLink(t *testing.T) {
-	f := newFixture(t, "active", &openWindow, defaultSteps)
-	f.callable(t, model.StepFollowAsk, model.LimitSendAPI)
-	f.sendOnce(t, model.StepFollowAsk, model.LimitSendAPI, model.Outcome{Kind: "Next"})
-	// One ask already sent: a follow check that runs out of time now moves on.
-	f.runAt(t, model.StateQueued, model.StepFollowCheck, model.LimitProfileRead, "")
-	r := f.load(t)
-	if err := store.InTx(context.Background(), f.pool, func(tx pgx.Tx) error {
-		return engine.ApplyDeadlineRule(context.Background(), tx, f.clk, &r)
-	}); err != nil {
-		t.Fatal(err)
+func TestFollowGate_FollowAfterAskSendsLink(t *testing.T) {
+	f := gateFixture(t, `{}`) // defaults: one ask, stop
+	f.askAndTap(t)
+	f.check(t, true)
+	if f.run.Step != model.StepLink || f.run.State != model.StateQueued {
+		t.Fatalf("run = %s %s, want link queued", f.run.State, f.run.Step)
 	}
-	if r := f.load(t); r.Step != model.StepLink {
-		t.Fatalf("step %s, want link", r.Step)
+}
+
+func TestFollowGate_DefaultAsksOnceThenStops(t *testing.T) {
+	f := gateFixture(t, `{}`)
+	f.askAndTap(t)
+	f.check(t, false)
+	if f.run.State != model.StateExpired || f.run.ExpiredBy != "not_following" {
+		t.Fatalf("run = %s by %q", f.run.State, f.run.ExpiredBy)
+	}
+}
+
+func TestFollowGate_ContinueSendsLinkAfterLastAsk(t *testing.T) {
+	f := gateFixture(t, `{"max_asks":2,"if_not_following":"continue"}`)
+	f.askAndTap(t)
+	f.check(t, false)
+	f.askAndTap(t)
+	if f.run.Step != model.StepLink {
+		t.Fatalf("after tap 2: step %s, want link", f.run.Step)
+	}
+}
+
+func TestFollowGate_NoCheckSlotAfterLastAsk(t *testing.T) {
+	for _, c := range []struct {
+		cfg       string
+		wantState model.State
+		wantStep  model.Step
+	}{
+		{`{}`, model.StateExpired, model.StepFollowCheck},
+		{`{"if_not_following":"continue"}`, model.StateQueued, model.StepLink},
+	} {
+		f := gateFixture(t, c.cfg)
+		f.sendOnce(t, model.StepFollowAsk, model.LimitSendAPI, model.Outcome{Kind: "Next"})
+		f.runAt(t, model.StateQueued, model.StepFollowCheck, model.LimitProfileRead, "")
+		r := f.load(t)
+		if err := store.InTx(context.Background(), f.pool, func(tx pgx.Tx) error {
+			return engine.ApplyDeadlineRule(context.Background(), tx, f.clk, &r)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if r := f.load(t); r.State != c.wantState || r.Step != c.wantStep {
+			t.Fatalf("%s: run = %s %s, want %s %s", c.cfg, r.State, r.Step, c.wantState, c.wantStep)
+		}
 	}
 }
 
