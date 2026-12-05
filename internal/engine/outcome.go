@@ -44,6 +44,18 @@ func Apply(ctx context.Context, tx pgx.Tx, clk clock.Clock, r *model.Run, o mode
 			o.Kind = "Fail"
 		}
 	}
+	if r.Step == model.StepGreeting && r.LimitKind == model.LimitPrivateReply {
+		paused, err := countRefusal(ctx, tx, r.IGAccountID, o, now)
+		if err != nil {
+			return err
+		}
+		if paused { // review item 3: a refusal spell; the run waits it out
+			if err := rec("failed"); err != nil {
+				return err
+			}
+			return setState(ctx, tx, r, model.StateQueued)
+		}
+	}
 	if kind, ok := eventKinds[o.Kind]; ok {
 		if err := event(ctx, tx, r, kind, o, now); err != nil {
 			return err
