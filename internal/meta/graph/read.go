@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
@@ -21,19 +22,24 @@ const subscribedFields = "comments,messages,messaging_postbacks"
 var errForeignNext = errors.New("graph: paging.next points outside GraphBase")
 
 // get is an authenticated GET of {GraphBase}/{Version}/{path}?query.
-func (c *Client) get(ctx context.Context, kind string, acct int64, path func(igUserID string) string, q url.Values) ([]byte, error) {
-	return c.authed(ctx, kind, http.MethodGet, acct, func(ig string) string { return c.versioned(path(ig)) + "?" + q.Encode() }, "", nil)
+func (c *Client) get(ctx context.Context, kind string, acct int64, path func(cr Cred) string, q url.Values) ([]byte, error) {
+	return c.authed(ctx, kind, http.MethodGet, acct, func(cr Cred) string { return c.versionedFor(cr, path(cr)) + "?" + q.Encode() }, "", nil)
 }
 
-// getNext follows a paging.next URL, but only one on GraphBase's own host, so
-// the bearer token never goes elsewhere.
+// getNext follows a paging.next URL, but only one on the account's own Graph
+// host, so the bearer token never goes elsewhere.
 func (c *Client) getNext(ctx context.Context, kind string, acct int64, next string) ([]byte, error) {
-	n, err1 := url.Parse(next)
-	b, err2 := url.Parse(c.cfg.GraphBase)
-	if err1 != nil || err2 != nil || n.Scheme != b.Scheme || n.Host != b.Host {
+	n, err := url.Parse(next)
+	if err != nil {
 		return nil, errForeignNext
 	}
-	return c.authed(ctx, kind, http.MethodGet, acct, func(string) string { return next }, "", nil)
+	return c.authed(ctx, kind, http.MethodGet, acct, func(cr Cred) string {
+		b, err := url.Parse(c.base(cr))
+		if err != nil || n.Scheme != b.Scheme || n.Host != b.Host {
+			return ""
+		}
+		return next
+	}, "", nil)
 }
 
 // parseTime reads Meta's timestamps ("2026-12-04T10:00:00+0000").
@@ -49,7 +55,7 @@ func parseTime(s string) (time.Time, bool) {
 
 // FollowCheck reports whether the user follows the account.
 func (c *Client) FollowCheck(ctx context.Context, acct int64, igUserID string) (bool, error) {
-	raw, err := c.get(ctx, "follow_check", acct, func(string) string { return igUserID },
+	raw, err := c.get(ctx, "follow_check", acct, func(Cred) string { return igUserID },
 		url.Values{"fields": {"is_user_follow_business"}})
 	if err != nil {
 		return false, err
@@ -67,7 +73,7 @@ func (c *Client) FollowCheck(ctx context.Context, acct int64, igUserID string) (
 // after since.
 func (c *Client) RecentOutgoing(ctx context.Context, acct int64, igUserID string, since time.Time) ([]string, error) {
 	var self string
-	raw, err := c.get(ctx, "recent_outgoing", acct, func(ig string) string { self = ig; return ig + "/conversations" },
+	raw, err := c.get(ctx, "recent_outgoing", acct, func(cr Cred) string { self = cr.IGUserID; return owner(cr) + "/conversations" },
 		url.Values{"platform": {"instagram"}, "user_id": {igUserID}, "fields": {"messages.limit(10){message,from,created_time}"}})
 	if err != nil {
 		return nil, err
@@ -111,7 +117,7 @@ func (c *Client) RecentOutgoing(ctx context.Context, acct int64, igUserID string
 // maxCommentPages pages).
 func (c *Client) ListComments(ctx context.Context, acct int64, mediaID string, since time.Time) ([]meta.Comment, error) {
 	var out []meta.Comment
-	raw, err := c.get(ctx, "list_comments", acct, func(string) string { return mediaID + "/comments" },
+	raw, err := c.get(ctx, "list_comments", acct, func(Cred) string { return mediaID + "/comments" },
 		url.Values{"fields": {"id,text,timestamp,from"}})
 	for page := 1; ; page++ {
 		if err != nil {
@@ -150,27 +156,77 @@ func (c *Client) ListComments(ctx context.Context, acct int64, mediaID string, s
 	}
 }
 
-// SubscribedApps reports whether the account has this app subscribed.
+// fbSubscribedFields are the Page fields a Facebook Login account subscribes;
+// its Instagram webhook fields are set on the app itself.
+const fbSubscribedFields = "feed"
+
+// owner is the node that holds the account's conversations and webhook
+// subscription: the Instagram account, or its Page under Facebook Login.
+func owner(cr Cred) string {
+	if cr.Facebook {
+		return cr.PageID
+	}
+	return cr.IGUserID
+}
+
+// SubscribedApps reports whether the account has this app subscribed. Under
+// Facebook Login other apps can be subscribed to the same Page, so it looks
+// for this app's id.
 func (c *Client) SubscribedApps(ctx context.Context, acct int64) (bool, error) {
-	raw, err := c.get(ctx, "subscribed_apps", acct, func(ig string) string { return ig + "/subscribed_apps" }, nil)
+	var fb bool
+	raw, err := c.get(ctx, "subscribed_apps", acct, func(cr Cred) string { fb = cr.Facebook; return owner(cr) + "/subscribed_apps" }, nil)
+	if fb && dashboardManaged(err) {
+		// The app cannot read the Page's subscription; the dashboard's
+		// Webhook Subscription switch holds it. Reported as subscribed so the
+		// hourly check moves on to its comment backfill.
+		slog.Info("graph: page subscription is managed in the Meta dashboard", "account", acct)
+		return true, nil
+	}
 	if err != nil {
 		return false, err
 	}
 	var b struct {
-		Data []json.RawMessage `json:"data"`
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return false, &meta.GraphError{}
 	}
-	return len(b.Data) > 0, nil
+	if !fb {
+		return len(b.Data) > 0, nil
+	}
+	for _, d := range b.Data {
+		if d.ID == c.cfg.AppID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Subscribe subscribes the app to the account's comments, messages and postbacks.
 func (c *Client) Subscribe(ctx context.Context, acct int64) error {
-	_, err := c.authed(ctx, "subscribe", http.MethodPost, acct, func(ig string) string {
-		return c.versioned(ig+"/subscribed_apps") + "?" + url.Values{"subscribed_fields": {subscribedFields}}.Encode()
+	var fb bool
+	_, err := c.authed(ctx, "subscribe", http.MethodPost, acct, func(cr Cred) string {
+		fields := subscribedFields
+		if fb = cr.Facebook; fb {
+			fields = fbSubscribedFields
+		}
+		return c.versionedFor(cr, owner(cr)+"/subscribed_apps") + "?" + url.Values{"subscribed_fields": {fields}}.Encode()
 	}, "", nil)
+	if fb && dashboardManaged(err) {
+		slog.Info("graph: page subscription is managed in the Meta dashboard", "account", acct)
+		return nil
+	}
 	return err
+}
+
+// dashboardManaged reports a permission refusal (code 10 or 200-299) on a
+// Page's subscribed_apps: an app without pages_manage_metadata, whose Page
+// subscription is the Meta dashboard's Webhook Subscription switch.
+func dashboardManaged(err error) bool {
+	var ge *meta.GraphError
+	return errors.As(err, &ge) && (ge.Code == codePermission || (ge.Code >= 200 && ge.Code < 300))
 }
 
 // ListReels returns one page of the account's reels (media_product_type REELS)
@@ -180,7 +236,7 @@ func (c *Client) ListReels(ctx context.Context, acct int64, after string) ([]met
 	if after != "" {
 		q.Set("after", after)
 	}
-	raw, err := c.get(ctx, "list_reels", acct, func(ig string) string { return ig + "/media" }, q)
+	raw, err := c.get(ctx, "list_reels", acct, func(cr Cred) string { return cr.IGUserID + "/media" }, q)
 	if err != nil {
 		return nil, "", err
 	}

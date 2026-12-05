@@ -27,6 +27,7 @@ const (
 	KindSubscribedApps CallKind = "subscribed_apps"
 	KindSubscribe      CallKind = "subscribe"
 	KindExchangeCode   CallKind = "exchange_code"
+	KindExchangePages  CallKind = "exchange_pages"
 	KindRefreshToken   CallKind = "refresh_token"
 	KindMe             CallKind = "me"
 	KindListReels      CallKind = "list_reels"
@@ -69,6 +70,7 @@ type Fake struct {
 	exchange   meta.TokenGrant          // what ExchangeCode returns
 	refresh    meta.TokenGrant          // what RefreshToken returns
 	profile    meta.Profile             // what Me returns
+	pages      []meta.Page              // what ExchangePages returns
 	reelPages  map[int64][]ReelPage     // pages ListReels serves, per account
 }
 
@@ -302,6 +304,23 @@ func (f *Fake) SetReelPages(acct int64, pages ...ReelPage) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reelPages[acct] = pages
+}
+
+// SetPages sets the Pages ExchangePages returns.
+func (f *Fake) SetPages(p ...meta.Page) { f.mu.Lock(); defer f.mu.Unlock(); f.pages = p }
+
+// PageAuthorizeURL returns a fixed fake Facebook Login URL that carries state and redirectURI.
+func (f *Fake) PageAuthorizeURL(state, redirectURI string) string {
+	return "https://facebook.fake.test/dialog/oauth?state=" + url.QueryEscape(state) + "&redirect_uri=" + url.QueryEscape(redirectURI)
+}
+
+func (f *Fake) ExchangePages(_ context.Context, code, _ string) ([]meta.Page, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record(Call{Kind: KindExchangePages, Code: code}); err != nil {
+		return nil, err
+	}
+	return append([]meta.Page(nil), f.pages...), nil
 }
 
 // AuthorizeURL returns a fixed fake URL that carries state and redirectURI.

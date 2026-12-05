@@ -54,6 +54,19 @@
     <div class="field" data-for="link">
       <label>Link address <input type="text" name="step{{.N}}_url" value="{{.URL}}" data-field="url" placeholder="https://"></label>
     </div>
+    <div class="field" data-for="follow_gate">
+      <label>Times to ask (checks again after each Done tap)
+        <input type="number" name="step{{.N}}_max_asks" value="{{.MaxAsks}}" min="1" max="5"></label>
+      <label>If they still don't follow
+        <select name="step{{.N}}_if_not_following">
+          <option value="stop"{{if ne .IfNotFollowing "continue"}} selected{{end}}>Stop: don't send the later actions</option>
+          <option value="continue"{{if eq .IfNotFollowing "continue"}} selected{{end}}>Send the later actions anyway</option>
+        </select></label>
+    </div>
+    <div class="field" data-for="public_reply greeting follow_gate link">
+      <label>Retries if a send fails (the person may get the message twice)
+        <input type="number" name="step{{.N}}_retries" value="{{.Retries}}" min="0" max="5"></label>
+    </div>
   </fieldset>
   {{end}}
   <p class="hint">Actions run in this order: public reply, greeting, follow gate, link.</p>

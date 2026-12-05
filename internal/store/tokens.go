@@ -73,3 +73,50 @@ func LoadToken(ctx context.Context, pool *pgxpool.Pool, box *secret.Box, acct in
 	}
 	return string(plain), out, nil
 }
+
+// ErrNoPageToken: the account has no Facebook Page token.
+var ErrNoPageToken = errors.New("store: account has no page token")
+
+// SavePageToken seals the Page token and stores it with the Page's id and name.
+func SavePageToken(ctx context.Context, pool *pgxpool.Pool, box *secret.Box, acct int64, pageID, pageName, token string) error {
+	tag, err := pool.Exec(ctx, `UPDATE ig_accounts SET page_id = $2, page_name = $3, page_token_enc = $4 WHERE id = $1`,
+		acct, pageID, pageName, box.Seal([]byte(token)))
+	if err != nil {
+		return fmt.Errorf("store: save page token for account %d: %w", acct, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("store: save page token: account %d not found", acct)
+	}
+	return nil
+}
+
+// LoadPageToken returns the Page id and the decrypted Page token. With no
+// Page token it returns ErrNoPageToken. A token that cannot be decrypted is
+// cleared (the account keeps sending with its Instagram token) and is also
+// ErrNoPageToken.
+func LoadPageToken(ctx context.Context, pool *pgxpool.Pool, box *secret.Box, acct int64) (pageID, token string, err error) {
+	var id *string
+	var enc []byte
+	if err := pool.QueryRow(ctx, `SELECT page_id, page_token_enc FROM ig_accounts WHERE id = $1`, acct).Scan(&id, &enc); err != nil {
+		return "", "", fmt.Errorf("store: load page token for account %d: %w", acct, err)
+	}
+	if enc == nil || id == nil || *id == "" {
+		return "", "", ErrNoPageToken
+	}
+	plain, err := box.Open(enc)
+	if err != nil {
+		if cerr := ClearPageToken(ctx, pool, acct); cerr != nil {
+			return "", "", cerr
+		}
+		return "", "", fmt.Errorf("account %d: page token unreadable, cleared: %w", acct, ErrNoPageToken)
+	}
+	return *id, string(plain), nil
+}
+
+// ClearPageToken removes the account's Page link. Idempotent.
+func ClearPageToken(ctx context.Context, pool *pgxpool.Pool, acct int64) error {
+	if _, err := pool.Exec(ctx, `UPDATE ig_accounts SET page_id = NULL, page_name = NULL, page_token_enc = NULL WHERE id = $1`, acct); err != nil {
+		return fmt.Errorf("store: clear page token for account %d: %w", acct, err)
+	}
+	return nil
+}

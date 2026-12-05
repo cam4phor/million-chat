@@ -32,6 +32,10 @@ type Config struct {
 	AppID, AppSecret string
 	// OAuthURL is the authorize page, TokenURL the short-lived code exchange.
 	OAuthURL, TokenURL string
+	// FBGraphBase is the Facebook Graph API (Page sends, Facebook Login),
+	// FBOAuthURL the Facebook Login dialog. FBConfigID, when set, is a
+	// Facebook Login for Business configuration used instead of a scope.
+	FBGraphBase, FBOAuthURL, FBConfigID string
 	// Now is the clock for token expiry; nil means time.Now.
 	Now func() time.Time
 	// CallTimeout bounds each call. Zero means engine.MetaCallDeadline.
@@ -42,12 +46,31 @@ type Config struct {
 func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(slog.String("GraphBase", c.GraphBase), slog.String("Version", c.Version),
 		slog.String("AppID", c.AppID), slog.String("AppSecret", "[redacted]"),
-		slog.String("OAuthURL", c.OAuthURL), slog.String("TokenURL", c.TokenURL))
+		slog.String("OAuthURL", c.OAuthURL), slog.String("TokenURL", c.TokenURL),
+		slog.String("FBGraphBase", c.FBGraphBase), slog.String("FBOAuthURL", c.FBOAuthURL), slog.String("FBConfigID", c.FBConfigID))
 }
 
-// TokenSource returns the account's ig_user_id and plaintext access token.
+// Cred is how one account calls Meta.
+type Cred struct {
+	IGUserID, Token string
+	// Facebook marks an account connected with Facebook Login: Token is the
+	// linked Page's token, every call goes to FBGraphBase, and the Page
+	// (PageID) owns the account's conversations and webhook subscription.
+	Facebook bool
+	PageID   string
+}
+
+// TokenSource returns the account's credentials with the plaintext token.
 type TokenSource interface {
-	Token(ctx context.Context, acct int64) (igUserID, token string, err error)
+	Token(ctx context.Context, acct int64) (Cred, error)
+}
+
+// PageTokenSource is optional on a TokenSource: the account's linked Facebook
+// Page and its token. PageToken returns store.ErrNoPageToken when the account
+// has none. DropPageToken unlinks a Page whose token Meta no longer accepts.
+type PageTokenSource interface {
+	PageToken(ctx context.Context, acct int64) (pageID, token string, err error)
+	DropPageToken(ctx context.Context, acct int64) error
 }
 
 // Observer sees every call's result. appUsagePct is the largest of call_count,
@@ -64,10 +87,11 @@ func (NopObserver) Call(string, int, int, float64) {}
 
 // Client implements the send calls of meta.Meta.
 type Client struct {
-	cfg  Config
-	ts   TokenSource
-	obs  Observer
-	http *http.Client
+	cfg   Config
+	ts    TokenSource
+	obs   Observer
+	http  *http.Client
+	pages PageTokenSource // nil: every send uses the Instagram token
 }
 
 // New builds a Client. A nil obs means NopObserver.
@@ -86,7 +110,9 @@ func New(cfg Config, ts TokenSource, obs Observer) *Client {
 		cfg.Now = time.Now
 	}
 	cfg.GraphBase = strings.TrimRight(cfg.GraphBase, "/")
-	return &Client{cfg: cfg, ts: ts, obs: obs, http: h}
+	cfg.FBGraphBase = strings.TrimRight(cfg.FBGraphBase, "/")
+	pages, _ := ts.(PageTokenSource)
+	return &Client{cfg: cfg, ts: ts, obs: obs, http: h, pages: pages}
 }
 
 // call is one HTTP request. bearer, when set, is sent as the Authorization
@@ -166,8 +192,8 @@ func (c *Client) exec(ctx context.Context, k call) ([]byte, error) {
 
 // authed runs a call as account acct: the token comes from the TokenSource and
 // is sent as a bearer. url builds the request URL from the account's ig_user_id.
-func (c *Client) authed(ctx context.Context, kind, method string, acct int64, url func(igUserID string) string, ctype string, body []byte) ([]byte, error) {
-	igUserID, token, err := c.ts.Token(ctx, acct)
+func (c *Client) authed(ctx context.Context, kind, method string, acct int64, url func(cr Cred) string, ctype string, body []byte) ([]byte, error) {
+	cr, err := c.ts.Token(ctx, acct)
 	if err != nil {
 		// No request was made. A missing or unreadable token will not come
 		// back by itself (LoadToken already paused an unreadable one); any
@@ -175,23 +201,40 @@ func (c *Client) authed(ctx context.Context, kind, method string, acct int64, ur
 		return nil, &meta.NotSentError{Err: err,
 			Retryable: !errors.Is(err, store.ErrNoToken) && !errors.Is(err, store.ErrTokenUnreadable)}
 	}
-	return c.exec(ctx, call{kind: kind, method: method, url: url(igUserID), ctype: ctype, body: body,
-		bearer: token, redact: []string{token}})
+	u := url(cr)
+	if u == "" {
+		return nil, errForeignNext
+	}
+	return c.exec(ctx, call{kind: kind, method: method, url: u, ctype: ctype, body: body,
+		bearer: cr.Token, redact: []string{cr.Token}})
 }
 
 // post sends body as JSON to {GraphBase}/{Version}/{path}.
-func (c *Client) post(ctx context.Context, kind string, acct int64, path func(igUserID string) string, body any) ([]byte, error) {
+func (c *Client) post(ctx context.Context, kind string, acct int64, path func(cr Cred) string, body any) ([]byte, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-	return c.authed(ctx, kind, http.MethodPost, acct, func(ig string) string { return c.versioned(path(ig)) },
+	return c.authed(ctx, kind, http.MethodPost, acct, func(cr Cred) string { return c.versionedFor(cr, path(cr)) },
 		"application/json", payload)
 }
 
 // versioned is {GraphBase}/{Version}/{path}.
 func (c *Client) versioned(path string) string {
 	return c.cfg.GraphBase + "/" + c.cfg.Version + "/" + path
+}
+
+// base is the Graph host the account's token belongs to.
+func (c *Client) base(cr Cred) string {
+	if cr.Facebook {
+		return c.cfg.FBGraphBase
+	}
+	return c.cfg.GraphBase
+}
+
+// versionedFor is {base}/{Version}/{path} for the account.
+func (c *Client) versionedFor(cr Cred, path string) string {
+	return c.base(cr) + "/" + c.cfg.Version + "/" + path
 }
 
 // messageID reads message_id (or id, which the replies edge returns) from a 2xx

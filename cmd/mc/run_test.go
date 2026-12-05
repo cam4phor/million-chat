@@ -166,15 +166,22 @@ func TestConfig_GraphDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.AppID != "app-1" || cfg.GraphBase != "https://graph.instagram.com" || cfg.GraphVersion != "v27.0" ||
-		cfg.IGOAuthURL != "https://www.instagram.com/oauth/authorize" || cfg.IGTokenURL != "https://api.instagram.com/oauth/access_token" {
+		cfg.IGOAuthURL != "https://www.instagram.com/oauth/authorize" || cfg.IGTokenURL != "https://api.instagram.com/oauth/access_token" ||
+		cfg.FBGraphBase != "https://graph.facebook.com" || cfg.FBOAuthURL != "https://www.facebook.com/v27.0/dialog/oauth" || cfg.FBConfigID != "" {
 		t.Fatalf("defaults = %+v", cfg)
 	}
 	base["MC_GRAPH_VERSION"], base["MC_GRAPH_BASE"] = "v99.0", "http://127.0.0.1:1"
 	base["MC_IG_OAUTH_URL"], base["MC_IG_TOKEN_URL"] = "http://127.0.0.1:2/a", "http://127.0.0.1:3/t"
 	cfg, err = loadConfig(env(base))
 	if err != nil || cfg.GraphVersion != "v99.0" || cfg.GraphBase != "http://127.0.0.1:1" ||
-		cfg.IGOAuthURL != "http://127.0.0.1:2/a" || cfg.IGTokenURL != "http://127.0.0.1:3/t" {
+		cfg.IGOAuthURL != "http://127.0.0.1:2/a" || cfg.IGTokenURL != "http://127.0.0.1:3/t" ||
+		cfg.FBOAuthURL != "https://www.facebook.com/v99.0/dialog/oauth" {
 		t.Fatalf("overrides = %+v, %v", cfg, err)
+	}
+	base["MC_FB_GRAPH_BASE"], base["MC_FB_OAUTH_URL"], base["MC_FB_CONFIG_ID"] = "http://127.0.0.1:4", "http://127.0.0.1:5/d", "cfg-1"
+	cfg, err = loadConfig(env(base))
+	if err != nil || cfg.FBGraphBase != "http://127.0.0.1:4" || cfg.FBOAuthURL != "http://127.0.0.1:5/d" || cfg.FBConfigID != "cfg-1" {
+		t.Fatalf("facebook overrides = %+v, %v", cfg, err)
 	}
 }
 

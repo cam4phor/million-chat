@@ -29,6 +29,9 @@ type config struct {
 	GraphVersion string // MC_GRAPH_VERSION, default v27.0
 	IGOAuthURL   string // MC_IG_OAUTH_URL, default https://www.instagram.com/oauth/authorize
 	IGTokenURL   string // MC_IG_TOKEN_URL, default https://api.instagram.com/oauth/access_token
+	FBGraphBase  string // MC_FB_GRAPH_BASE, default https://graph.facebook.com: Page sends and Facebook Login
+	FBOAuthURL   string // MC_FB_OAUTH_URL, default https://www.facebook.com/{MC_GRAPH_VERSION}/dialog/oauth
+	FBConfigID   string // MC_FB_CONFIG_ID, optional: a Facebook Login for Business configuration id
 }
 
 // LogValue logs the non-secret settings; the database URL (it holds a
@@ -40,7 +43,8 @@ func (c config) LogValue() slog.Value {
 		slog.String("AdminAddr", c.AdminAddr), slog.String("AdminURL", c.AdminURL), slog.String("PublicURL", c.PublicURL),
 		slog.Int("DBMaxConns", c.DBMaxConns), slog.String("LimitsFile", c.LimitsFile), slog.String("AppID", c.AppID),
 		slog.String("GraphBase", c.GraphBase), slog.String("GraphVersion", c.GraphVersion),
-		slog.String("IGOAuthURL", c.IGOAuthURL), slog.String("IGTokenURL", c.IGTokenURL))
+		slog.String("IGOAuthURL", c.IGOAuthURL), slog.String("IGTokenURL", c.IGTokenURL),
+		slog.String("FBGraphBase", c.FBGraphBase), slog.String("FBOAuthURL", c.FBOAuthURL), slog.String("FBConfigID", c.FBConfigID))
 }
 
 // loadConfig reads the settings through getenv. An error names the variable,
@@ -63,6 +67,12 @@ func loadConfig(getenv func(string) string) (config, error) {
 		GraphVersion: orDefault(getenv("MC_GRAPH_VERSION"), "v27.0"),
 		IGOAuthURL:   orDefault(getenv("MC_IG_OAUTH_URL"), "https://www.instagram.com/oauth/authorize"),
 		IGTokenURL:   orDefault(getenv("MC_IG_TOKEN_URL"), "https://api.instagram.com/oauth/access_token"),
+		FBGraphBase:  orDefault(getenv("MC_FB_GRAPH_BASE"), "https://graph.facebook.com"),
+		FBOAuthURL:   getenv("MC_FB_OAUTH_URL"),
+		FBConfigID:   getenv("MC_FB_CONFIG_ID"),
+	}
+	if cfg.FBOAuthURL == "" {
+		cfg.FBOAuthURL = "https://www.facebook.com/" + cfg.GraphVersion + "/dialog/oauth"
 	}
 	var errs []error
 	for _, v := range []struct{ name, val string }{

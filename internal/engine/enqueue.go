@@ -102,7 +102,13 @@ func noSlotInTime(ctx context.Context, tx pgx.Tx, r *model.Run, c model.Contact,
 // enqueue instead. An empty step means the run is Done (state set on r).
 func lastColumn(ctx context.Context, tx pgx.Tx, r *model.Run, step model.Step, now time.Time) (model.Step, error) {
 	if step == model.StepFollowCheck {
-		return model.StepFollowAsk, nil
+		// No check slot in time: treated as not following.
+		next, ok, err := nextFor(ctx, tx, r, model.StepFollowCheck, nil)
+		if err != nil || ok {
+			return next, err
+		}
+		r.State = model.StateDone
+		return "", nil
 	}
 	// public_reply: skipped, run continues.
 	if _, err := tx.Exec(ctx, `INSERT INTO run_steps (run_id, step, attempt, state, done_at)

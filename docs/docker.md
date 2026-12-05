@@ -151,7 +151,22 @@ To add monitoring: `docker compose --profile monitoring up -d`. In Grafana (`htt
 
 ## 6. Open the UI and connect an account
 
-Open `http://localhost:8081` (or your `MC_ADMIN_URL`, if you set one in step 2), sign in with the email and password from step 5, choose **Connect Instagram**, and approve. The account shows as active once the app has subscribed it to the webhook fields.
+Open `http://localhost:8081` (or your `MC_ADMIN_URL`, if you set one in step 2), sign in with the email and password from step 5, choose **Connect with Instagram** (or **Connect with Facebook**, below), and approve. The account shows as active once the app has subscribed it to the webhook fields.
+
+### Connect with Facebook instead
+
+Use **Connect with Facebook** if your Meta app has no Instagram Login (its Instagram use case offers only "Unified login" and "Facebook login"), or to send DMs through the Facebook Page linked to the Instagram account. Meta then counts those sends against the Page instead of the Instagram account. Instagram's own limits on how fast you may message people do not change.
+
+1. In the Meta app, add the permissions `instagram_basic`, `instagram_manage_messages`, `instagram_manage_comments`, `pages_show_list`, `pages_read_engagement` and `pages_manage_metadata`.
+2. In **Facebook Login for Business → Settings**, add `<MC_ADMIN_URL>/auth/facebook/callback` as a valid OAuth redirect URI.
+3. In **Facebook Login for Business → Configurations**, create a configuration with a **User access token**, those permissions, and the Pages and Instagram accounts as assets. Set `MC_FB_CONFIG_ID` to its id.
+4. Choose **Connect with Facebook**, sign in with the Facebook user who manages the Page, and select the Page and its Instagram account.
+
+Every Instagram account linked to a Page you select is connected. Its token is the Page's token, which does not expire, and all its calls go to `graph.facebook.com`. Comments, messages and postbacks arrive through the app's Instagram webhook fields (step 3). The app also subscribes to the Page, which needs `pages_manage_metadata`. If your app cannot get that permission, turn on **Webhook Subscription** for the account under **Use cases → Instagram API → API setup with Unified login → Generate access tokens**; million-chat then treats the subscription as managed there and still backfills comments every hour.
+
+An account connected with Instagram can instead link its Page later: in **Settings**, choose **Connect Facebook Page** under the account. DMs and private replies then go through the Page; public replies and follow checks keep the Instagram token.
+
+If Meta refuses one message through the Page (code 230 or subcode 2534001), that message goes out once more, through the Instagram account. If Meta rejects the Page token itself (code 190, 10 or 200 to 299), the Page link is removed and later sends use the account's own token. A timeout is never sent twice.
 
 Then pick a reel, set a keyword and the messages, and publish. Comment the keyword from a second Instagram account to test.
 
@@ -222,5 +237,8 @@ Also check the Graph defaults. The app calls these unless you override them, and
 | `MC_GRAPH_VERSION` | `v27.0` |
 | `MC_IG_OAUTH_URL` | `https://www.instagram.com/oauth/authorize` |
 | `MC_IG_TOKEN_URL` | `https://api.instagram.com/oauth/access_token` |
+| `MC_FB_GRAPH_BASE` | `https://graph.facebook.com` |
+| `MC_FB_OAUTH_URL` | `https://www.facebook.com/<MC_GRAPH_VERSION>/dialog/oauth` |
+| `MC_FB_CONFIG_ID` | unset (the dialog asks for a scope) |
 
 The version `v27.0` is the one the prototype used. If Meta has retired it or your app is pinned to another, set `MC_GRAPH_VERSION` and run `docker compose up -d` again. If connecting an account fails at the authorize page, compare the OAuth URL with the one shown in your app's Instagram Login settings.

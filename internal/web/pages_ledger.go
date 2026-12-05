@@ -315,6 +315,8 @@ func (s *server) queuesPage(w http.ResponseWriter, r *http.Request) {
 type settingsAccount struct {
 	AccountInfo
 	Ceiling, Rate float64
+	// CanLinkPage shows the Facebook Page controls (the Pages client is set).
+	CanLinkPage bool
 }
 
 func (s *server) showSettings(w http.ResponseWriter, r *http.Request, sess Session, status int, notice string) {
@@ -334,9 +336,10 @@ func (s *server) showSettings(w http.ResponseWriter, r *http.Request, sess Sessi
 	}
 	views := make([]settingsAccount, len(accounts))
 	for i, a := range accounts {
-		views[i] = settingsAccount{AccountInfo: a, Ceiling: by[a.ID].CeilingPerHour, Rate: by[a.ID].GreetingRatePerHour}
+		views[i] = settingsAccount{AccountInfo: a, Ceiling: by[a.ID].CeilingPerHour, Rate: by[a.ID].GreetingRatePerHour,
+			CanLinkPage: s.d.Pages != nil}
 	}
-	s.render(w, status, "settings", pageData{Title: "Settings", CSRF: sess.CSRF, SignedIn: true, Error: notice, Data: views})
+	s.render(w, status, "settings", pageData{Title: "Settings", CSRF: sess.CSRF, SignedIn: true, Error: notice, Data: views, Facebook: s.d.Pages != nil})
 }
 
 func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {

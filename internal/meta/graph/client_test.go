@@ -28,8 +28,8 @@ type rec struct {
 
 type tokSrc struct{}
 
-func (tokSrc) Token(ctx context.Context, acct int64) (string, string, error) {
-	return testIGID, testToken, nil
+func (tokSrc) Token(ctx context.Context, acct int64) (Cred, error) {
+	return Cred{IGUserID: testIGID, Token: testToken}, nil
 }
 
 type obsCall struct {

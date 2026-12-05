@@ -67,11 +67,16 @@ type AccountInfo struct {
 	Status           string     `json:"status"`
 	TokenExpiresAt   *time.Time `json:"token_expires_at"`
 	LastSubscribedOK *time.Time `json:"last_subscribed_ok"`
+	// PageName is the linked Facebook Page that DMs go out through; nil
+	// when none is linked.
+	PageName *string `json:"page_name"`
+	// LoginKind is "instagram" or "facebook" (Facebook Login, Page token).
+	LoginKind string `json:"login_kind"`
 }
 
 // ListAccounts returns the workspace's accounts, oldest first.
 func (svc *Service) ListAccounts(ctx context.Context, ws int64) ([]AccountInfo, error) {
-	rows, err := svc.d.Pool.Query(ctx, `SELECT id, username, picture_url, status, token_expires_at, last_subscribed_ok
+	rows, err := svc.d.Pool.Query(ctx, `SELECT id, username, picture_url, status, token_expires_at, last_subscribed_ok, page_name, login_kind
 		FROM ig_accounts WHERE workspace_id = $1 ORDER BY id`, ws)
 	if err != nil {
 		return nil, fmt.Errorf("web: list accounts: %w", err)

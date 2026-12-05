@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/million-chat/mc/internal/engine"
 	"github.com/million-chat/mc/internal/model"
 )
 
@@ -23,7 +24,7 @@ import (
 const (
 	captionChars = 60
 	idSuffixLen  = 6
-	editorSlots  = 3
+	editorSlots  = 4
 )
 
 // stepKinds are the choices of an editor slot, in the order a workflow runs them.
@@ -151,7 +152,7 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 	for i, a := range accounts {
 		views[i] = accountView{a, "/accounts/" + strconv.FormatInt(a.ID, 10) + "/reels"}
 	}
-	s.render(w, http.StatusOK, "home", pageData{Title: "Accounts", CSRF: sess.CSRF, SignedIn: true, Data: views})
+	s.render(w, http.StatusOK, "home", pageData{Title: "Accounts", CSRF: sess.CSRF, SignedIn: true, Data: views, Facebook: s.d.Pages != nil})
 }
 
 type reelCard struct {
@@ -252,6 +253,9 @@ type slotView struct {
 	N                                          int
 	Kind                                       string
 	Text, ButtonTitle, AskText, DoneTitle, URL string
+	Retries                                    int    // sends again when the result is unknown
+	MaxAsks                                    int    // follow gate: times to ask, at least 1
+	IfNotFollowing                             string // follow gate: "stop" or "continue"
 }
 
 // stepConfig is the union of every step kind's config fields.
@@ -261,34 +265,47 @@ type stepConfig struct {
 	AskText     string `json:"ask_text"`
 	DoneTitle   string `json:"done_title"`
 	URL         string `json:"url"`
+	Retries     int    `json:"retries"`
+	MaxAsks     int    `json:"max_asks"`
+	IfNot       string `json:"if_not_following"`
 }
 
 func slotsFrom(steps []model.StepSpec) []slotView {
 	slots := make([]slotView, editorSlots)
 	for i := range slots {
-		slots[i].N = i + 1
+		slots[i].N, slots[i].MaxAsks, slots[i].IfNotFollowing = i+1, 1, engine.IfNotFollowingStop
 		if i >= len(steps) {
 			continue
 		}
 		var c stepConfig
 		_ = json.Unmarshal(steps[i].Config, &c)
-		slots[i] = slotView{N: i + 1, Kind: steps[i].Kind, Text: c.Text, ButtonTitle: c.ButtonTitle, AskText: c.AskText, DoneTitle: c.DoneTitle, URL: c.URL}
+		slots[i] = slotView{N: i + 1, Kind: steps[i].Kind, Text: c.Text, ButtonTitle: c.ButtonTitle, AskText: c.AskText, DoneTitle: c.DoneTitle, URL: c.URL,
+			Retries: c.Retries, MaxAsks: max(1, c.MaxAsks), IfNotFollowing: ifNot(c.IfNot)}
 	}
 	return slots
 }
 
 // configFor keeps only the fields the kind uses.
 func configFor(sl slotView) json.RawMessage {
-	var v any
+	var v map[string]any
 	switch sl.Kind {
 	case "public_reply":
-		v = map[string]string{"text": sl.Text}
+		v = map[string]any{"text": sl.Text}
 	case "greeting":
-		v = map[string]string{"text": sl.Text, "button_title": sl.ButtonTitle}
+		v = map[string]any{"text": sl.Text, "button_title": sl.ButtonTitle}
 	case "follow_gate":
-		v = map[string]string{"ask_text": sl.AskText, "done_title": sl.DoneTitle}
+		v = map[string]any{"ask_text": sl.AskText, "done_title": sl.DoneTitle}
+		if sl.MaxAsks != 1 {
+			v["max_asks"] = sl.MaxAsks
+		}
+		if sl.IfNotFollowing == engine.IfNotFollowingContinue {
+			v["if_not_following"] = engine.IfNotFollowingContinue
+		}
 	default:
-		v = map[string]string{"text": sl.Text, "url": sl.URL}
+		v = map[string]any{"text": sl.Text, "url": sl.URL}
+	}
+	if sl.Retries != 0 {
+		v["retries"] = sl.Retries
 	}
 	b, _ := json.Marshal(v)
 	return b
@@ -355,7 +372,9 @@ func parseEditor(r *http.Request) (DraftUpdate, string, []slotView) {
 		p := "step" + strconv.Itoa(i+1) + "_"
 		slots[i] = slotView{N: i + 1, Kind: r.PostFormValue(p + "kind"), Text: r.PostFormValue(p + "text"),
 			ButtonTitle: r.PostFormValue(p + "button_title"), AskText: r.PostFormValue(p + "ask_text"),
-			DoneTitle: r.PostFormValue(p + "done_title"), URL: r.PostFormValue(p + "url")}
+			DoneTitle: r.PostFormValue(p + "done_title"), URL: r.PostFormValue(p + "url"),
+			Retries: formInt(r, p+"retries", 0), MaxAsks: formInt(r, p+"max_asks", 1),
+			IfNotFollowing: ifNot(r.PostFormValue(p + "if_not_following"))}
 		if slots[i].Kind != "" {
 			u.DraftSteps = append(u.DraftSteps, model.StepSpec{Kind: slots[i].Kind, Config: configFor(slots[i])})
 		}
@@ -499,4 +518,21 @@ func (s *server) changeAndReview(op func(*Service, *http.Request, int64, int64) 
 			s.failure(w, sess, "workflow change", err)
 		}
 	})
+}
+
+// formInt reads a whole number field; blank or unreadable is def.
+func formInt(r *http.Request, name string, def int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue(name)))
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+// ifNot is the follow gate ending: "continue" only when chosen, else "stop".
+func ifNot(v string) string {
+	if v == engine.IfNotFollowingContinue {
+		return v
+	}
+	return engine.IfNotFollowingStop
 }

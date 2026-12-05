@@ -11,6 +11,7 @@ import (
 
 	"github.com/million-chat/mc/internal/clock"
 	"github.com/million-chat/mc/internal/limits"
+	"github.com/million-chat/mc/internal/meta/graph"
 	"github.com/million-chat/mc/internal/meta/metafake"
 	"github.com/million-chat/mc/internal/model"
 	"github.com/million-chat/mc/internal/secret"
@@ -229,11 +230,20 @@ func TestDBTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	ts := dbTokens{pool: pool, box: box, clk: clock.System{}}
-	ig, tok, err := ts.Token(ctx, acct)
-	if err != nil || ig != "17841" || tok != "TOK-1" {
-		t.Fatalf("Token = %q, %q, %v", ig, tok, err)
+	cr, err := ts.Token(ctx, acct)
+	if err != nil || cr != (graph.Cred{IGUserID: "17841", Token: "TOK-1"}) {
+		t.Fatalf("Token = %+v, %v", cr, err)
 	}
-	if _, _, err := ts.Token(ctx, acct+999); err == nil {
+	if _, err := ts.Token(ctx, acct+999); err == nil {
 		t.Fatal("unknown account: want an error")
+	}
+
+	// A Facebook Login account: the Page token, Graph host and Page come along.
+	if _, err := pool.Exec(ctx, `UPDATE ig_accounts SET login_kind = 'facebook', page_id = 'PG1' WHERE id = $1`, acct); err != nil {
+		t.Fatal(err)
+	}
+	cr, err = ts.Token(ctx, acct)
+	if err != nil || cr != (graph.Cred{IGUserID: "17841", Token: "TOK-1", Facebook: true, PageID: "PG1"}) {
+		t.Fatalf("facebook Token = %+v, %v", cr, err)
 	}
 }

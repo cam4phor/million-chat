@@ -90,7 +90,7 @@ type Run struct {
 	DueAt          time.Time
 	CallStartedAt  *time.Time
 	ButtonSentAt   *time.Time
-	ExpiredBy      string // "", "deadline", "unpublish"
+	ExpiredBy      string // "", "deadline", "unpublish", "not_following"
 
 	// Loaded by T4a, not columns of runs (R23, R27). GreetingSentFrom is
 	// the earliest time an uncertain greeting can have been sent: the done_at
