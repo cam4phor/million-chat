@@ -1,0 +1,156 @@
+# million-chat self-host stack. Guide: docs/docker.md.
+#
+# Secrets live in three env files that are never committed, so each service
+# sees only what it needs (requires Docker Compose 2.24 or later, for the
+# `path`/`required` form of env_file). docs/docker.md lists every value.
+#   mc.env        app, migrate: DATABASE_URL and the MC_* settings (MC_ENV_FILE)
+#   postgres.env  postgres, backup: POSTGRES_PASSWORD (MC_POSTGRES_ENV_FILE)
+#   tunnel.env    cloudflared: TUNNEL_TOKEN (MC_TUNNEL_ENV_FILE)
+#
+#   docker compose up -d                          # postgres, migrate, app, cloudflared, backup
+#   docker compose --profile monitoring up -d     # adds prometheus and grafana
+
+x-mc-env: &mc-env
+  - path: ${MC_ENV_FILE:-mc.env}
+    required: false
+x-postgres-env: &postgres-env
+  - path: ${MC_POSTGRES_ENV_FILE:-postgres.env}
+    required: false
+x-tunnel-env: &tunnel-env
+  - path: ${MC_TUNNEL_ENV_FILE:-tunnel.env}
+    required: false
+
+services:
+  postgres:
+    image: postgres:17.12
+    restart: unless-stopped
+    env_file: *postgres-env # POSTGRES_PASSWORD
+    environment:
+      POSTGRES_USER: mc
+      POSTGRES_DB: mc
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mc -d mc"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 1g
+
+  # One-shot: applies the migrations, then exits. app starts only after it
+  # exits 0.
+  migrate:
+    build: .
+    image: mc:local
+    command: ["migrate"]
+    env_file: *mc-env # DATABASE_URL (and the MC_* settings it shares)
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    build: .
+    image: mc:local
+    command: ["run"]
+    restart: unless-stopped
+    env_file: *mc-env
+    environment:
+      # The public listener (/webhook, /meta/*, /healthz) is on the compose
+      # network only: cloudflared reaches it as app:8080, nothing is published.
+      MC_ADDR: ":8080"
+      # The admin listener (UI, /api, /auth, /metrics) binds all interfaces
+      # inside the container, but is published on the host's loopback only.
+      MC_ADMIN_ADDR: "0.0.0.0:8081"
+    expose:
+      - "8080"
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    # Distroless has no curl: `mc healthcheck` asks 127.0.0.1:<admin port>/healthz.
+    healthcheck:
+      test: ["CMD", "/mc", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
+    mem_limit: 1g
+
+  # A named tunnel started from TUNNEL_TOKEN. The ingress rules live with the
+  # tunnel's public hostname in the Cloudflare Zero Trust dashboard (a token
+  # tunnel takes its rules from there). Set exactly these, in this order:
+  #   1. path ^/webhook$   -> service http://app:8080
+  #   2. path ^/meta/.*    -> service http://app:8080
+  #   3. path ^/healthz$   -> service http://app:8080   (the outside uptime probe)
+  #   4. (catch-all)       -> service http_status:404
+  # Nothing else is exposed by this tunnel: the UI, /api and /metrics stay on
+  # the admin listener. The one exception is an admin hostname behind
+  # Cloudflare Access that you add yourself (docs/docker.md step 2).
+  cloudflared:
+    image: cloudflare/cloudflared:2025.8.1
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    env_file: *tunnel-env # TUNNEL_TOKEN
+    depends_on:
+      - app
+
+  # A gzipped pg_dump to ./backups at start and then every night at 03:00 UTC;
+  # dumps older than 14 days are deleted.
+  backup:
+    image: postgres:17.12
+    restart: unless-stopped
+    env_file: *postgres-env # POSTGRES_PASSWORD
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backups:/backups
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        set -o pipefail
+        while true; do
+          f=/backups/mc-$$(date -u +%Y%m%d-%H%M%S).sql.gz
+          if PGPASSWORD="$$POSTGRES_PASSWORD" pg_dump -h postgres -U mc mc | gzip > "$$f.tmp"; then
+            mv "$$f.tmp" "$$f"
+            echo "backup written: $$f"
+          else
+            echo "backup FAILED" >&2
+          fi
+          find /backups -name 'mc-*.sql.gz' -mtime +14 -delete
+          find /backups -name 'mc-*.tmp' -mmin +60 -delete
+          sleep $$(( (86400 + 10800 - $$(date -u +%s) % 86400) % 86400 + 1 ))
+        done
+
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - promdata:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - app
+
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:12.1.1
+    restart: unless-stopped
+    volumes:
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  pgdata:
+  promdata:
+  grafanadata:

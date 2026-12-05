@@ -1,0 +1,37 @@
+{{define "content"}}
+<h1>Settings</h1>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<section class="card">
+  <h2>Instagram accounts</h2>
+  <p><a class="button secondary" href="/auth/instagram/start">Connect Instagram</a></p>
+  {{range .Data}}
+  <div class="account-settings">
+    <h3>{{.Username}} {{if ne .Status "active"}}<span class="badge status-{{.Status}}">{{.Status}}</span>{{end}}</h3>
+    <p>Token expires: {{if .TokenExpiresAt}}{{.TokenExpiresAt.Format "2 Jan 2006"}}{{else}}not connected{{end}}</p>
+    <form method="post" action="/settings/accounts/{{.ID}}/ceiling">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <label>Greeting ceiling (per hour, 100 to 750)
+        <input type="number" name="ceiling" min="100" max="750" value="{{printf "%.0f" .Ceiling}}">
+      </label>
+      <p class="hint">The most greetings sent per hour. Current rate: {{printf "%.0f" .Rate}} per hour.</p>
+      <button type="submit">Save</button>
+    </form>
+    {{if eq .Status "active"}}
+    <form method="post" action="/settings/accounts/{{.ID}}/disconnect" class="inline">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit" class="danger">Disconnect</button>
+    </form>
+    {{end}}
+  </div>
+  {{else}}
+  <p>No Instagram account is connected yet.</p>
+  {{end}}
+</section>
+<section class="card">
+  <h2>Your login</h2>
+  <form method="post" action="/auth/logout">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit" class="secondary">Sign out</button>
+  </form>
+</section>
+{{end}}

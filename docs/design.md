@@ -202,16 +202,23 @@ The job queue is **River** (https://riverqueue.com), a Go library that keeps job
 |---|---|---|
 | users | id, google_sub (uk, nullable), email (uk), password_hash (self-host admin) | sign-in |
 | workspaces | id, owner_id → users | billing unit (hosted) |
-| ig_accounts | id, workspace_id, ig_user_id (uk), token_enc, token_expires_at, status, last_subscribed_ok | one row per connected account; `last_subscribed_ok` is the last check that saw it subscribed |
-| workflows | id, ig_account_id, media_id, draft_steps (jsonb), live_steps (jsonb), keywords, dm_keyword, status (active, paused, unpublished), published_at | one row per reel; **unique (ig_account_id, media_id)** |
+| ig_accounts | id, workspace_id, ig_user_id (uk), username, picture_url, token_enc, token_expires_at, status, last_subscribed_ok, connected_at | one row per connected account; `last_subscribed_ok` is the last check that saw it subscribed |
+| workflows | id, ig_account_id, media_id, draft_steps (jsonb), live_steps (jsonb), keywords, dm_keyword, status (draft, active, paused, unpublished), published_at | one row per reel; **unique (ig_account_id, media_id)** |
 | contacts | id, ig_account_id, ig_user_id, username, window_until, last_run_at | a person per account; **unique (ig_account_id, ig_user_id)**. The person id in a comment (`from.id`) and in a DM (`sender.id`) is the same (observed for 10 of 10 people, §12.1). |
 | comments | comment_id (pk), ig_account_id, media_id, contact_id, text, payload (nulled after 3 days), commented_at (Meta's timestamp), received_at, outcome (matched, repeat, repeat_moved, repeat_resent, no_workflow, own, no_keyword) | every comment; the ledger's first row |
-| runs | id, workflow_id, comment_id (nullable), steps (jsonb copy), ig_account_id, contact_id, origin (comment, dm), state, step, attempt, greeting_resent (bool), limit_kind, created_at, due_at, call_started_at, button_sent_at | the queue of work and the single record of a step; unique (workflow_id, contact_id); partial index (ig_account_id, limit_kind, created_at) where state = 'Queued' |
+| runs | id, workflow_id, comment_id (nullable), steps (jsonb copy), ig_account_id, contact_id, origin (comment, dm), state, step, attempt, greeting_resent (bool), limit_kind, created_at, due_at, dispatched_at, call_started_at, button_sent_at, expired_by (empty, `deadline` or `unpublish`) | the queue of work and the single record of a step; unique (workflow_id, contact_id); partial index (ig_account_id, limit_kind, created_at) where state = 'Queued' |
 | run_steps | run_id, step, attempt, state (sent, skipped, failed, uncertain), meta_error_code, meta_error_subcode, done_at | the ledger's action rows; unique (run_id, step, attempt) |
-| message_dedup | mid (pk), seen_at | taps and DMs; deleted after 48 h. Separate from `comments` because comments are kept 14 days and messaging keys only 48 h. |
-| rate_buckets | (ig_account_id, limit_kind) pk, rate, ceiling, next_slot, paused_until, backoff_level, busy_clean_hours | limit_kind `all` is the account-wide pause |
+| run_events | id, run_id → runs, step, attempt, kind (throttle, pause_account, retry, check), code, subcode, at | one row per throttle, account pause, retry or delivery check, so no code is lost when one attempt is throttled twice; a step's `retry` rows count toward the retry cap (6) |
+| message_dedup | mid (pk), seen_at, routed_at | taps and DMs; `routed_at` is set by the route job (T2), so a replayed job changes nothing; deleted after 48 h. Separate from `comments` because comments are kept 14 days and messaging keys only 48 h. |
+| rate_buckets | (ig_account_id, limit_kind) pk, rate, ceiling, next_slot, paused_until, backoff_level, busy_clean_hours, hour_started_at, hour_released, hour_backlog_left, hour_throttled, ramp_hold_until | limit_kind `all` is the account-wide pause; the `hour_*` columns are the dispatcher's bookkeeping for the current hour (the ramp, §8.6), `ramp_hold_until` is the end of the 24 h hold after a throttle. Six rows are created when an account connects. |
 | dead_letters | id, payload, error, received_at | webhook entries that could not be stored; 14 days |
+| sessions | id (pk, the `mc_session` cookie), user_id → users, workspace_id → workspaces, csrf, created_at, last_seen_at | admin sign-in; idle expiry 7 days; `csrf` is the token every write carries (§9.5) |
+| login_failures | key (`email:…` or `ip:…`), at | the login limit (§9.5); the limiter counts only its 15-minute window; retention deletes rows after 1 day (§4.2) |
+| oauth_states | state (pk), session_id → sessions, created_at | Instagram Login `state`: single use, bound to the session that started the connect |
+| deletion_requests | code (pk), ig_account_id (nullable), ig_user_id, status, created_at | Meta data-deletion callbacks; `code` is the confirmation code on the status page (§9.1) |
 | river_job | River's own schema | args carry run_id and attempt |
+
+Migrations 0004 to 0007 add `run_events`, `message_dedup.routed_at`, the web tables above (`sessions`, `login_failures`, `oauth_states`, `deletion_requests`), the `ig_accounts` profile columns, the `draft` workflow status, and the retention indexes (on `runs`, `contacts`, `comments`, `message_dedup`, `dead_letters`, `run_events`, `sessions`, `login_failures` and `oauth_states`; indexes are in the migration files, not listed here).
 
 Run states: Queued, Held, Dispatched, Calling, Waiting, Done, Failed, Expired (§8.5). The step's bucket is read from the step table (§8.4), not stored.
 
@@ -235,7 +242,7 @@ The Meta call sits between T4a and T4b and has a 30 s deadline. Only a run in st
 
 - A comment is matched **only** by `entry.id` (the account) and `media.id` (the reel). Never by caption, never by "latest reel".
 - Comments by the account itself are ignored (outcome `own`).
-- A comment on a reel whose workflow is active or paused creates a run (Held if paused). A comment on a reel with no workflow, or an unpublished one, is stored with outcome `no_workflow`.
+- A comment on a reel whose workflow is active or paused creates a run (Held if paused). A comment on a reel with no workflow, or a draft or unpublished one, is stored with outcome `no_workflow`.
 - **The window.** `contacts.window_until` is set to the person's own message or tap time + 23 h. Our own messages never set it; their echoes are dropped in T1.
 - **Taps.** The button payload carries `run_id` and `step`. The router accepts a tap only if the run's account is `entry.id` and the run's contact is `sender.id`. Meta signs the webhook, and only buttons Meta delivered produce taps. An accepted tap updates the window, then calls `advance`.
 - **DM keyword.** A DM updates the window. If its text matches a DM keyword, the router counts the active reels of this account that use it:
@@ -427,6 +434,13 @@ Every rule in §8 was checked against these timelines on 4 Dec 2026, and each on
 | S32 | Person DMs "LINK" while the greeting call is in Calling | No change; the greeting arrives with its button | `advance` row 5 |
 | S33 | Greeting sent as a DM returns code 1, but it did arrive | Delivery check finds it → greeting recorded sent, next step; no second greeting | §8.4 Check |
 | S34 | Greeting sent 2 h ago, not tapped (it sits in message requests); person comments again | Greeting sent once more as a private reply to the new comment; a third comment → "repeat"; a tap on either button moves the run on | T2, `advance` row 1 |
+| S35 | Private-reply greeting returns code 1 seven times in a row | Retried after attempts 1–6, each logged in `run_events`; the 7th failure → Fail(1), run Failed | §8.4 Retry, §8.7 |
+| S36 | The route job of one DM (same `mid`) runs again after it committed | No change: the run advanced once; `message_dedup.routed_at` is set | T2 |
+| S37 | Greeting-only workflow; run Expired before the link; person DMs the keyword, later comments | DM → no change, run stays Expired; the comment restarts it, outcome `matched` | `advance` row 5, T2 |
+| S38 | Two throttles on one greeting attempt | Two `run_events` rows of kind `throttle` with code 4; one `run_steps` row for the attempt | §8.4 Throttle, §8.6 |
+| S39 | Workflow unpublished, then published again; a person who commented before comments again | Publish sets the workflow active and turns the runs Expired by `unpublish` into Expired by `deadline`; the new comment restarts the run with a new greeting, outcome `matched` | §4.1 item 6, R57, T2 |
+| S40 | The link call returns code 1 ("delivery uncertain", run Failed); the creator presses Replay | A new attempt (attempt + 1) at the link only; greeting and follow check are not sent again; the run finishes Done | §4.1 item 9, §8.4 Uncertain |
+| S41 | "Reset test commenter" while the greeting call is in Calling | Refused ("a message is being sent right now"), nothing changes; the call is recorded. A reset after it deletes the run, keeps the contact and the comment's outcome; the next comment starts a fresh run | §4.1 item 8 |
 
 ## 9. Interfaces and operations
 
@@ -598,3 +612,17 @@ Answered before the build where possible, and at the latest in the first deploy:
 | 4 Dec 2026 | A tap proves delivery of its step; pause is one state (Held); only private replies are retried |
 | 4 Dec 2026 | Design frozen; new edge cases become scenarios and tests |
 | 4 Dec 2026 | Owner review of scenarios: an uncertain DM greeting is checked and re-sent once (S11, S33); a repeat comment re-anchors or re-sends the greeting once (S15, S34) |
+| 4 Dec 2026 | `runs.expired_by` (`deadline` or `unpublish`): `advance` row 4 and T2 must know whether a run expired by unpublish, which restarts differently |
+| 4 Dec 2026 | `runs.dispatched_at`: the sweeper's "Dispatched for more than 2 minutes" needs a dispatch time (§8.5) |
+| 4 Dec 2026 | `rate_buckets` hour columns and `ramp_hold_until`: the ramp needs the current hour's release count, backlog and throttle flags, and the hold after a throttle (§8.6) |
+| 4 Dec 2026 | `run_events` (run_id, step, attempt, kind `throttle`/`pause_account`/`retry`/`check`, code, subcode, at): `run_steps` keeps one row per (step, attempt), so a second throttle on one attempt overwrote the first one's code (S38). Retry is capped at 6 retries; the 7th failure is Fail with its code (S35) |
+| 4 Dec 2026 | `message_dedup.routed_at`: set by the message's route job in T2; a replayed route job finds it set and changes nothing (S36) |
+| 4 Dec 2026 | `sessions` (id, user_id, workspace_id, csrf, created_at, last_seen_at): admin sign-in keeps a 32-byte random id in the `mc_session` cookie and the session in Postgres, with its CSRF token; idle expiry 7 days (§9.5) |
+| 4 Dec 2026 | `login_failures` (key, at): the admin login limit, 5 failed tries per 15 minutes per email and 20 per IP, must hold across restarts and replicas (§9.5) |
+| 4 Dec 2026 | `oauth_states` (state, session_id, created_at): Instagram Login's `state` is single-use and bound to the session that started the connect |
+| 4 Dec 2026 | `deletion_requests` (code, ig_account_id, ig_user_id, status, created_at): `/meta/delete` returns a confirmation code whose status page Meta links to (§9.1) |
+| 4 Dec 2026 | `ig_accounts.username`, `picture_url`, `connected_at`: the account picker and queue view show who is connected and since when |
+| 4 Dec 2026 | `workflows.status` also allows `draft` (R56): `POST /api/workflows` creates a draft with `published_at` NULL; publish moves draft, paused or active to active. The router treats draft like unpublished (`no_workflow`); pause, resume and unpublish on a draft answer 409 |
+| 4 Dec 2026 | A restart refreshes the run's `steps` copy from the workflow's current `live_steps` (R60): T2 restarting a Failed or Expired run on a new comment, and `advance` row 4 starting a new attempt from a DM keyword. A restart is a new run for the person. Runs in progress and replays keep their own copy (§4.1 item 6) |
+| 4 Dec 2026 | Publishing an `unpublished` workflow is allowed (R57): it becomes active, and its runs Expired by `unpublish` become Expired by `deadline` so a later comment restarts them (S39). The editor's shared-DM-keyword warning lists only active and paused workflows, the ones a DM can pick (R59) |
+| 4 Dec 2026 | Indexes for retention (migration 0007): `runs (comment_id)`, `runs (contact_id)`, partial `runs (created_at)` for end states, `comments (contact_id)`, `comments (received_at)`, an expression index on a contact's idle time, and the age columns of `message_dedup`, `dead_letters`, `run_events`, `sessions`, `oauth_states`; without them every comment or contact delete scans a whole table at 14M rows. Later indexes on big tables use CREATE INDEX CONCURRENTLY (§9.8) |

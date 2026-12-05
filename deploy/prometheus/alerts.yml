@@ -1,0 +1,42 @@
+# Design §9.3. The uptime probe is external (documented in Task 15).
+groups:
+  - name: million-chat
+    rules:
+      - alert: WebhookServerErrors
+        expr: sum(rate(mc_webhook_requests_total{code=~"5.."}[1m])) > 0
+        for: 2m
+        labels: {severity: page}
+        annotations: {summary: "Webhook answering 5xx for 2 minutes"}
+      - alert: DeadLetters
+        expr: increase(mc_dead_letters_total[5m]) > 0
+        labels: {severity: ticket}
+        annotations: {summary: "Webhook entries were dead-lettered"}
+      - alert: DispatcherLag
+        expr: mc_dispatcher_lag_seconds > 10
+        for: 1m
+        labels: {severity: page}
+        annotations: {summary: "Oldest due run waited more than 10 s past its slot"}
+      - alert: DeliveryUncertainRatio
+        expr: sum(increase(mc_delivery_uncertain_total[1h])) / clamp_min(sum(increase(mc_send_api_messages_total[1h])), 1) > 0.001
+        labels: {severity: ticket}
+        annotations: {summary: "More than 0.1% of messages in the last hour are delivery uncertain"}
+      - alert: TokenExpiringSoon
+        expr: mc_token_expires_seconds < 604800
+        labels: {severity: ticket}
+        annotations: {summary: "An account token expires within 7 days (account_id label)"}
+      - alert: MetaAppUsageHigh
+        expr: mc_meta_app_usage_percent > 80
+        labels: {severity: page}
+        annotations: {summary: "X-App-Usage above 80%"}
+      - alert: AccountPaused
+        expr: mc_account_paused > 0
+        labels: {severity: page}
+        annotations: {summary: "An account is paused (reason label: code_190 or code_368)"}
+      - alert: AccountResubscribed
+        expr: increase(mc_account_resubscribed_total[1h]) > 0
+        labels: {severity: ticket}
+        annotations: {summary: "The hourly check had to restore a webhook subscription"}
+      - alert: InboxGuard
+        expr: mc_messages_sent_today >= 60000
+        labels: {severity: page}
+        annotations: {summary: "An account sent 60,000 messages since UTC midnight (Meta's inbox limit is 72,000)"}
