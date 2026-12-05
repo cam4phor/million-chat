@@ -74,8 +74,9 @@ type PageTokenSource interface {
 }
 
 // Observer sees every call's result. appUsagePct is the largest of call_count,
-// total_cputime and total_time from the X-App-Usage header, or -1 when the
-// header is absent or malformed (unknown).
+// total_cputime and total_time from the X-App-Usage and
+// X-Business-Use-Case-Usage headers, or -1 when both are absent or malformed
+// (unknown).
 type Observer interface {
 	Call(kind string, status int, code int, appUsagePct float64)
 }
@@ -148,7 +149,7 @@ func (c *Client) exec(ctx context.Context, k call) ([]byte, error) {
 		return nil, &meta.GraphError{}
 	}
 	defer resp.Body.Close()
-	usage := appUsage(resp.Header.Get("X-App-Usage"))
+	usage := max(appUsage(resp.Header.Get("X-App-Usage")), businessUsage(resp.Header.Get("X-Business-Use-Case-Usage")))
 	raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if rerr != nil {
 		c.obs.Call(k.kind, resp.StatusCode, 0, usage)
@@ -272,4 +273,29 @@ func appUsage(h string) float64 {
 		return -1
 	}
 	return max(u.CallCount, u.TotalCPU, u.TotalTime)
+}
+
+// businessUsage is appUsage for X-Business-Use-Case-Usage, which maps each
+// business object id to a list of usage entries: the largest figure of any
+// entry, or -1 when absent or not that JSON. First DMs and public replies
+// report their usage here, not in X-App-Usage (review item 7).
+func businessUsage(h string) float64 {
+	if h == "" {
+		return -1
+	}
+	var byID map[string][]struct {
+		CallCount float64 `json:"call_count"`
+		TotalCPU  float64 `json:"total_cputime"`
+		TotalTime float64 `json:"total_time"`
+	}
+	if json.Unmarshal([]byte(h), &byID) != nil {
+		return -1
+	}
+	pct := -1.0
+	for _, entries := range byID {
+		for _, u := range entries {
+			pct = max(pct, u.CallCount, u.TotalCPU, u.TotalTime)
+		}
+	}
+	return pct
 }
