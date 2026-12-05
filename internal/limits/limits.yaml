@@ -26,7 +26,6 @@ timings:
   greeting_deadline: 156h # 6.5 days
   button_lifetime: 168h
   public_reply_slot: 60s
-  follow_check_slot: 5s
   delivery_check_wait: 30s
   throttle_backoff: 90s
   throttle_backoff_max: 600s

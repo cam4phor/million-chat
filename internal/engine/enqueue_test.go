@@ -142,7 +142,8 @@ func setSlot(t *testing.T, f *fixture, kind model.LimitKind, slot time.Time) {
 }
 
 func TestEnqueue_FollowCheckSlotInTime(t *testing.T) {
-	f := newFixture(t, "active", nil, defaultSteps)
+	w := t0.Add(23 * time.Hour)
+	f := newFixture(t, "active", &w, defaultSteps)
 	setSlot(t, f, model.LimitProfileRead, t0.Add(4*time.Second))
 	f.enqueue(t, model.StepFollowCheck)
 	if step, state, kind, _, _ := f.stored(t); step != "follow_check" || state != "Queued" || kind != "profile_read" {
@@ -150,8 +151,23 @@ func TestEnqueue_FollowCheckSlotInTime(t *testing.T) {
 	}
 }
 
-func TestEnqueue_FollowCheckNoSlotGoesToFollowAsk(t *testing.T) {
-	f := newFixture(t, "active", nil, defaultSteps)
+// Review item 1: a busy profile_read bucket must not count as "not
+// following". With the window open, the check waits for its slot.
+func TestEnqueue_FollowCheckWaitsForSlotWhileWindowOpen(t *testing.T) {
+	w := t0.Add(23 * time.Hour)
+	f := newFixture(t, "active", &w, defaultSteps)
+	setSlot(t, f, model.LimitProfileRead, t0.Add(17*time.Second))
+	f.enqueue(t, model.StepFollowCheck)
+	if step, state, kind, _, _ := f.stored(t); step != "follow_check" || state != "Queued" || kind != "profile_read" {
+		t.Fatalf("got %s %s %s, want follow_check Queued profile_read", step, state, kind)
+	}
+}
+
+// Only a check that cannot run before the window closes falls to the
+// not-following rule.
+func TestEnqueue_FollowCheckNoSlotBeforeWindowEndGoesToFollowAsk(t *testing.T) {
+	w := t0.Add(5 * time.Second)
+	f := newFixture(t, "active", &w, defaultSteps)
 	setSlot(t, f, model.LimitProfileRead, t0.Add(10*time.Second))
 	f.enqueue(t, model.StepFollowCheck)
 	step, state, kind, _, _ := f.stored(t)
@@ -166,8 +182,10 @@ func TestEnqueue_FollowCheckNoSlotGoesToFollowAsk(t *testing.T) {
 }
 
 func TestEnqueue_FollowCheckQueueAheadCounts(t *testing.T) {
-	// profile_read rate 200/h = 18 s per slot: one run ahead pushes past 5 s.
-	f := newFixture(t, "active", nil, defaultSteps)
+	// profile_read rate 200/h = 18 s per slot: one run ahead pushes past a
+	// window that closes in 10 s.
+	w := t0.Add(10 * time.Second)
+	f := newFixture(t, "active", &w, defaultSteps)
 	if _, err := f.pool.Exec(context.Background(), `INSERT INTO contacts (ig_account_id, ig_user_id) VALUES ($1,'v')`, f.run.IGAccountID); err != nil {
 		t.Fatal(err)
 	}

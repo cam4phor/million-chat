@@ -37,6 +37,10 @@ func Row(step model.Step, windowOpen bool) StepRow {
 // Deadline is the §8.4 Deadline column. A run in Waiting uses the button
 // lifetime. A greeting is on the window-open row when its limit_kind is
 // send_api. A missing window yields the zero time (already passed).
+//
+// A follow check has no slot deadline of its own: it waits for a
+// profile_read slot until the window closes, so a busy bucket never counts
+// as "not following" (review item 1, 6 Dec 2026).
 func Deadline(step model.Step, r model.Run, c model.Contact, commentedAt time.Time) time.Time {
 	if r.State == model.StateWaiting {
 		if r.ButtonSentAt == nil {
@@ -47,8 +51,6 @@ func Deadline(step model.Step, r model.Run, c model.Contact, commentedAt time.Ti
 	switch step {
 	case model.StepPublicReply:
 		return r.DueAt.Add(PublicReplySlot)
-	case model.StepFollowCheck:
-		return r.DueAt.Add(FollowCheckSlot)
 	case model.StepGreeting:
 		if r.LimitKind != model.LimitSendAPI {
 			return commentedAt.Add(GreetingDeadline)

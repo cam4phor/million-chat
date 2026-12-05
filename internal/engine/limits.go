@@ -12,7 +12,7 @@ import (
 // internal/limits tests. Do not assign to them anywhere else.
 var (
 	PrivateReplyStartPerHour = 110 // the pace the live account already runs at
-	PrivateReplyRampPerHour  = 50 // added per 24 busy hours
+	PrivateReplyRampPerHour  = 50  // added per 24 busy hours
 	PrivateReplyCeilingHour  = 750
 	PrivateReplyFloorHour    = 100
 	RampHoldAfterThrottle    = 24 * time.Hour // no climb for this long after a throttle
@@ -25,7 +25,6 @@ var (
 	GreetingDeadline    = 156 * time.Hour // 6.5 days
 	ButtonLifetime      = 7 * 24 * time.Hour
 	PublicReplySlot     = 60 * time.Second
-	FollowCheckSlot     = 5 * time.Second
 	DeliveryCheckWait   = 30 * time.Second
 	ThrottleBackoff     = 90 * time.Second
 	ThrottleBackoffMax  = 600 * time.Second

@@ -80,7 +80,8 @@ func (f *fixture) pausedUntil(t *testing.T, kind model.LimitKind) (*time.Time, i
 // Review Focus 2: a tap and a late T4b on the same run; exactly one of them
 // records the greeting and moves the run on.
 func TestTapVsLateFinish_Race(t *testing.T) {
-	f := newFixture(t, "active", nil, defaultSteps)
+	w := t0.Add(23 * time.Hour) // the tap opened the window, as the router records it
+	f := newFixture(t, "active", &w, defaultSteps)
 	f.callable(t, model.StepGreeting, model.LimitPrivateReply)
 	for i := range 100 {
 		if _, err := f.pool.Exec(context.Background(), `DELETE FROM run_steps WHERE run_id = $1`, f.run.ID); err != nil {
