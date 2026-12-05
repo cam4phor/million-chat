@@ -65,22 +65,45 @@ func TestBackfill_DeadlineFromCommentedAt(t *testing.T) {
 	}
 }
 
-func TestCheck_SubscribedAndRecent_NoBackfill(t *testing.T) {
+// Review item 5: a single missed webhook is picked up by the next check, even
+// when the account stayed subscribed and the last check was recent. The live
+// script reconciles every 30 minutes.
+func TestCheck_SubscribedAndRecent_Reconciles(t *testing.T) {
 	w := scenario.New(t)
 	acct := w.Account("acct")
-	w.Reel(acct, scenario.ReelOpts{})
-	w.Clock.Advance(89 * time.Minute)
+	_, media := w.Reel(acct, scenario.ReelOpts{})
+	last := w.Clock.Now()
+	w.Clock.Advance(30 * time.Minute)
+	w.Meta.AddComment(acct, cmt("missed", media, "ann", last.Add(10*time.Minute)))
 	if err := w.CheckSubscriptions(); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(kinds(w, metafake.KindSubscribedApps)); n != 1 {
-		t.Fatalf("subscribed_apps calls = %d, want 1", n)
+	if n := len(kinds(w, metafake.KindSubscribe)); n != 0 {
+		t.Fatalf("subscribe calls = %d, want 0", n)
 	}
-	if n := len(kinds(w, metafake.KindListComments)) + len(kinds(w, metafake.KindSubscribe)); n != 0 {
-		t.Fatalf("unexpected list_comments/subscribe calls: %+v", w.Meta.Calls())
+	if n := count(t, w, `SELECT count(*) FROM comments WHERE comment_id = 'missed'`); n != 1 {
+		t.Fatalf("missed comment stored %d times, want 1", n)
 	}
 	if got := w.LastSubscribedOK(acct); got == nil || !got.Equal(w.Clock.Now()) {
 		t.Fatalf("last_subscribed_ok = %v, want now (a clean check refreshes it)", got)
+	}
+}
+
+// Review item 9: one listed comment without a sender id is skipped; the
+// others are still stored and the check succeeds.
+func TestCheck_CommentWithoutSenderSkipped(t *testing.T) {
+	w := scenario.New(t)
+	acct := w.Account("acct")
+	_, media := w.Reel(acct, scenario.ReelOpts{})
+	last := w.Clock.Now()
+	w.Clock.Advance(30 * time.Minute)
+	w.Meta.AddComment(acct, cmt("good", media, "ann", last.Add(time.Minute)))
+	w.Meta.AddComment(acct, cmt("nosender", media, "", last.Add(2*time.Minute)))
+	if err := w.CheckSubscriptions(); err != nil {
+		t.Fatalf("CheckSubscriptions = %v, want nil", err)
+	}
+	if n := count(t, w, `SELECT count(*) FROM comments`); n != 1 {
+		t.Fatalf("comments = %d, want 1", n)
 	}
 }
 
@@ -262,9 +285,10 @@ func TestCheck_HourlyResubscribeBackfills(t *testing.T) {
 	if n := len(kinds(w, metafake.KindSubscribe)); n != 1 {
 		t.Fatalf("subscribe calls = %d, want 1", n)
 	}
+	// Every check lists (review item 5); the one at T0+60m covers the gap.
 	lists := kinds(w, metafake.KindListComments)
-	if len(lists) != 1 || lists[0].MediaID != media || !lists[0].Since.Equal(t0.Add(-time.Hour)) {
-		t.Fatalf("list_comments calls = %+v, want one for %s since %v", lists, media, t0.Add(-time.Hour))
+	if last := lists[len(lists)-1]; last.MediaID != media || !last.Since.Equal(t0.Add(-time.Hour)) {
+		t.Fatalf("list_comments calls = %+v, want the last for %s since %v", lists, media, t0.Add(-time.Hour))
 	}
 	var got time.Time
 	if err := w.Pool.QueryRow(w.Ctx, `SELECT commented_at FROM comments WHERE comment_id = 'gap_1'`).Scan(&got); err != nil || !got.Equal(gapAt) {

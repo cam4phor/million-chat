@@ -20,20 +20,15 @@ import (
 // LockSubscription is the advisory lock kind of the subscription check.
 const LockSubscription = "subscription"
 
-const (
-	// backfillAfter: a last_subscribed_ok older than this means an earlier
-	// check did not see the account subscribed (or its backfill failed), so
-	// the gap is backfilled even if this check finds it subscribed (R42).
-	backfillAfter = 90 * time.Minute
-	// backfillLead: Meta unsubscribes after 1 h of webhook failures, so the
-	// gap may have begun that long before last_subscribed_ok.
-	backfillLead = time.Hour
-)
+// backfillLead: Meta unsubscribes after 1 h of webhook failures, so the gap
+// may have begun that long before last_subscribed_ok.
+const backfillLead = time.Hour
 
-// CheckSubscriptions is the hourly check of design §8.8, one replica at a
-// time: a session lock (WithSessionLock) is held for the whole check, with no
-// transaction open (R39). For each account it resubscribes if the app
-// dropped, backfills the comments of the gap through ingest.StoreComment, and
+// CheckSubscriptions is the check of design §8.8, every 30 minutes, one
+// replica at a time: a session lock (WithSessionLock) is held for the whole
+// check, with no transaction open (R39). For each account it resubscribes if
+// the app dropped, reconciles the comments since the last good check through
+// ingest.StoreComment, and
 // records last_subscribed_ok. Each account has its own transaction and its errors are
 // joined, not fatal to the others. The app-level webhook subscription is not
 // read (open in design §12.2, not in meta.Meta).
@@ -86,16 +81,21 @@ func checkAccount(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, m me
 			return fmt.Errorf("subscribe: %w", err)
 		}
 	}
-	// R42: backfill after this check's resubscribe (the normal hourly case:
-	// last_subscribed_ok is ~1 h old), or when an earlier check failed.
+	// Every check reconciles (review item 5): Meta can drop a single webhook
+	// while the subscription stays up, so the comments since the last good
+	// check (less backfillLead) are listed each time; comment_id dedups.
 	var comments []meta.Comment
-	if last != nil && (!subscribed || last.Before(now.Add(-backfillAfter))) {
+	if last != nil {
 		if comments, err = listGap(ctx, pool, m, acct, last.Add(-backfillLead)); err != nil {
 			return err
 		}
 	}
 	return store.InTx(ctx, pool, func(tx pgx.Tx) error {
 		for _, c := range comments {
+			if c.FromID == "" { // review item 9: one bad comment must not stop the rest
+				slog.Warn("subscription: listed comment has no sender; skipped", "account", acct, "comment", c.ID)
+				continue
+			}
 			if err := ingest.StoreComment(ctx, tx, riv, acct, c, now); err != nil {
 				return fmt.Errorf("store comment %s: %w", c.ID, err)
 			}
