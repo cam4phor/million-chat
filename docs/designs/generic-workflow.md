@@ -1,8 +1,9 @@
 # Generic workflows: cards with exits
 
-*   **Author:** Chirag Vaswani. Decisions marked **[Claude]** were made by the
-    drafting agent and are waiting for the author's confirmation.
-*   **Status:** Draft, revision 4 (after review round 3 of 3)
+*   **Author:** Chirag Vaswani. Q1-Q6 were confirmed by the author on
+    2026-12-06. Other choices marked **[Claude]** were made by the drafting
+    agent.
+*   **Status:** Draft, revision 5 (decisions and CUJs reviewed by the author)
 *   **Date:** 2026-12-06
 *   **Base:** `master` at 4c725a4. That commit already holds the live-review
     fixes: migrations 0011 (`public_reply_queue`) and 0012
@@ -89,13 +90,14 @@ and Meta endpoints stay as they are. `runs` and `run_steps` gain a nullable
     link card with no URL.
 *   **G4.** A workflow may hold several message and link cards. The ledger
     labels each link row with its card ("Action 4 · link").
-*   **G5.** Every workflow stored before the upgrade, and every run in
-    progress, gives the same results as today without a data migration,
-    except for the three bug fixes listed under Risks (rows "A check that
-    cannot run in time", "Asks answered by DM" and "Asks after a DM
+*   **G5.** A workflow in today's format loads and gives the same results as
+    today, except for the three bug fixes listed under Risks (rows "A check
+    that cannot run in time", "Asks answered by DM" and "Asks after a DM
     greeting"). Existing scenario tests pass unchanged; `coverage_test.go`
     changes its bound (plan item 22). The engine and web unit tests that
-    change are listed in plan items 16 and 21.
+    change are listed in plan items 16 and 21. Runs in progress during the
+    upgrade are not a goal: no workflow is live on million-chat (author,
+    2026-12-06).
 *   **G6.** The editor offers up to 8 cards (Q2). Each card after the
     greeting has selects for its exits. The page works without JavaScript.
 *   **G7.** Publish rejects a workflow the engine cannot run, with one line
@@ -128,43 +130,41 @@ and Meta endpoints stay as they are. `runs` and `run_steps` gain a nullable
 
 ## Decisions
 
-The author decided:
-*   **Q4 (decided 2026-12-06):** a new follow gate's "If they still don't
-    follow" starts as "End" in the editor.
-
-Waiting for the author's confirmation **[Claude]**. Each entry names what
-changes if the answer is "no".
+All decided by the author on 2026-12-06.
 *   **Q1:** `not_following` → End ends the run `Expired` with
     `expired_by = 'not_following'`, as `stop` does today, so a later DM
-    keyword can restart it. If no: end it `Done`; the end-state paragraph
-    in section 2 and the section 6 table change.
-*   **Q2:** the cap is 8 cards (today 4). Every CUJ uses 6 or fewer. If a
-    higher cap is wanted: change `engine.MaxCards`; the DM bound in the Meta
-    table grows by one per card.
-*   **Q3:** publish requires at least one link card **with a URL** reachable
-    from the greeting. If no: drop the `add a link` row in section 7.
+    keyword can restart it.
+*   **Q2:** the cap is 8 cards (today 4). Every CUJ uses 6 or fewer.
+*   **Q3:** publish does **not** require a link with a URL. A workflow may
+    send only messages. It still needs at least one message or link card
+    (`add a message or link`), so the greeting's button leads somewhere.
+*   **Q4:** a new follow gate's "If they still don't follow" starts as
+    "End" in the editor.
 *   **Q5:** `LinkSent` (`internal/engine/advance.go`) counts every `sent` or
     `uncertain` link row, so a sent message blocks a DM or comment restart
-    of a Failed or Expired run, exactly as a sent link does. If no:
-    `LinkSent` must ignore rows of URL-less cards, which needs the card's
-    config at query time (plan item 10).
+    of a Failed or Expired run, exactly as a sent link does. The creator
+    recovers such a run with Replay.
 *   **Q6:** rule 5 (a check that did not run) and the two ask-count fixes
     under Risks change today's behaviour on purpose.
+*   **Q7 (from CUJ 3):** a card that no exit reaches is a publish
+    **warning**, not an error. Publish goes through; the card never runs.
+*   **Q8 (from CUJ 1):** no workflow is live on million-chat, so runs in
+    progress across the upgrade are not guaranteed and the rollback
+    procedure is short. Today's stored format still loads, because the
+    tests and fixtures use it.
 
 ## Critical User Journeys (CUJs)
 
-### CUJ 1: A stored workflow keeps running
+### CUJ 1: Today's format still loads
 
-*   **Given**: workflow 1 was saved before the upgrade as
-    `[public_reply, greeting, follow_gate {max_asks: 2}, link]` with no
-    `if_not_following` key. Run 1 is `Waiting` on its greeting with
-    `runs.node` NULL.
-*   **When**: million-chat is upgraded and the person taps the greeting
-    button.
-*   **Then**: the run moves to `follow_check` as before, and `runs.node`
-    stays NULL (it is set only on link cards). The editor shows four cards:
-    the gate's "If they follow" is "Next action" and "If they still don't
-    follow" is "End".
+*   **Given**: a workflow in today's format,
+    `[public_reply, greeting, follow_gate {max_asks: 2}, link]`, with no
+    `if_not_following` key.
+*   **When**: the creator opens it in the editor, and a person comments
+    and taps through it.
+*   **Then**: the run behaves as today (`runs.node` is set only on the
+    link card). The editor shows four cards: the gate's "If they follow"
+    is "Next action" and "If they still don't follow" is "End".
 
 ### CUJ 2: A different reply for people who do not follow
 
@@ -182,15 +182,15 @@ changes if the answer is "no".
     and never card 4. The ledger shows rows "Action 5 · link" and "Action 6
     · link". A follower gets only card 4.
 
-### CUJ 3: Publish blocks a card nobody can reach
+### CUJ 3: Publish warns about a card nobody can reach
 
 *   **Given**: cards 1-3 as in CUJ 2, with the gate's exits follows →
     Action 4 and not following → Action 6. Action 4 is a link with Then =
     End (`"exits": {"next": "end"}`). Action 5 is a message. Action 6 is a
     link.
 *   **When**: the creator clicks Publish.
-*   **Then**: publish fails with `Action 5 (message): no action leads here`,
-    and the live version does not change.
+*   **Then**: publish succeeds and shows the warning `Action 5 (message):
+    no action leads here`. Card 5 never runs (Q7).
 
 ### CUJ 4: DM keyword
 
@@ -274,7 +274,7 @@ two exits resolve to the same card number, or both to end.
     targets differ, check again. Otherwise take the shared target at once,
     without a check.
 4.  A check says "not following" and `asks = max`: take `not_following`.
-5.  **[Claude] A check that did not run never chooses a branch.** This
+5.  **A check that did not run never chooses a branch (Q6).** This
     happens when the window closes before a `profile_read` slot is free
     (`lastColumn`). With `asks = max`: if the two targets differ, the run
     ends `Expired ('deadline')`, which a DM keyword can restart; if they are
@@ -461,14 +461,21 @@ type StepProblem struct {
 	Action  int    `json:"action"`  // 1-based card number; 0 for the whole workflow
 	Step    string `json:"step"`    // the card's editor kind, or as listed below
 	Message string `json:"message"` // the problem text only
+	Warn    bool   `json:"warn,omitempty"` // a warning: publish still goes through (Q7)
 }
 ```
+
+Publish fails when any problem has `Warn` false; the 422 body lists every
+problem, warnings included. A publish with only warnings succeeds, and
+its response carries them as `"warnings"`. Saving a draft shows both
+kinds. Renderers prefix a warning with "Warning: ".
 
 *   A card's `Step` is its editor kind: `public_reply`, `greeting`,
     `follow_gate`, `message` (a link with an empty URL), `link`, or the
     unknown kind as written.
 *   Workflow problems keep today's `Step` values: `""` for the card count,
-    `greeting` for `add a greeting`, `link` for `add a link`, `keywords`,
+    `greeting` for `add a greeting`, `link` for `add a message or link`,
+    `keywords`,
     `dm_keyword`.
 *   Renderers print `Action %d (%s): %s` with the kind's label (`stepLabel`,
     which gains `message`) when `Action` > 0, and the message alone
@@ -483,7 +490,7 @@ order with its rows in table order, then keywords, then the DM keyword.
 | :--- | :--- | :--- |
 | 2 to 8 cards | `""` | `a workflow has 2 to 8 actions` |
 | a greeting exists | `greeting` | `add a greeting` |
-| a link with a URL is reachable from the greeting, or exists when there is no single greeting (Q3) | `link` | `add a link` |
+| at least one link card, with or without a URL (Q3) | `link` | `add a message or link` |
 
 **Card rows.** Rows marked * run only when the draft has exactly one
 greeting.
@@ -498,7 +505,7 @@ greeting.
 | at most one follow gate (on the second and later) | `only one follow gate is allowed` |
 | each exit name valid for its kind | `unknown exit "x"` |
 | each exit target later than the card and at most the card count, or "end" | `this exit must point to a later action` |
-| * every card after the greeting is reached from the greeting | `no action leads here` |
+| * every card after the greeting is reached from the greeting (a warning, Q7) | `no action leads here` |
 | config valid for its kind (`Action.Validate`) | the validator's text, e.g. `link must start with https://`, `message text is required`, `text and link are at most 1000 bytes` |
 | retries 0-5, times to ask 1-5 | kept as today |
 | `if_not_following` is `stop` or `continue` | `if they don't follow must be "stop" or "continue"` (kept) |
@@ -516,11 +523,13 @@ change, as `{action, step, message}`; its local `problem` type gains
 
 | Row | Expected problems |
 | :--- | :--- |
-| no steps `[]` | `{0, "", "a workflow has 2 to 8 actions"}`, `{0, greeting, add a greeting}`, `{0, link, add a link}` |
+| no steps `[]` | `{0, "", "a workflow has 2 to 8 actions"}`, `{0, greeting, add a greeting}`, `{0, link, add a message or link}` |
 | no greeting `[link]` | `{0, "", "a workflow has 2 to 8 actions"}`, `{0, greeting, add a greeting}` |
-| no link `[greeting]` | `{0, "", "a workflow has 2 to 8 actions"}`, `{0, link, add a link}` |
+| no link `[greeting]` | `{0, "", "a workflow has 2 to 8 actions"}`, `{0, link, add a message or link}` |
 | five steps `[pub, greet, gate, link, link]` | moves to `TestPublish_ValidKeywordAndStepCombos` (now valid) |
-| link before greeting `[link, greeting]` | `{0, link, add a link}`, `{1, link, this action can't come before the greeting}` |
+| link before greeting `[link, greeting]` | `{1, link, this action can't come before the greeting}` |
+| message only `[greet, message]` | moves to the valid combos (now valid, Q3) |
+| unreachable card (CUJ 3) | publish returns 200 with `warnings: [{5, message, no action leads here, warn}]` |
 | public reply after greeting `[greet, pub, link]` | `{2, public_reply, the public reply must be action 1}` |
 | follow gate after link `[greet, link, gate]` | moves to the valid combos (now valid) |
 | two greetings `[greet, greet, link]` | `{2, greeting, only one greeting is allowed}` |
@@ -629,7 +638,7 @@ row, and "End" (`end`).
 
 | Risk | Impact | Mitigation |
 | :--- | :--- | :--- |
-| Rollback to the old binary | The old binary ignores `exits` and `node`. It finds cards by kind, so a run whose snapshot has exits or two links runs wrongly: card 6 could send card 4's URL. Linear workflows keep working; a message card sends its text plus a trailing space. | The rollback procedure in the plan. Schema 13 is compatible with the old binary (two nullable columns). |
+| Rollback to the old binary | The old binary ignores `exits` and `node`. It finds cards by kind, so a run whose snapshot has exits or two links runs wrongly: card 6 could send card 4's URL. Linear workflows keep working; a message card sends its text plus a trailing space. | No workflow is live today (Q8). The short rollback procedure in the plan pauses branched workflows first. Schema 13 is compatible with the old binary (two nullable columns). |
 | Migration lock time | `ADD COLUMN … NULL` with no default is a catalog change, but it needs a short ACCESS EXCLUSIVE lock on `runs` and `run_steps`. | `SET lock_timeout = '1s'` then `RESET`, as in migrations 0003-0009 (design.md §9.8, Upgrades). |
 | More DMs per run | Each extra card is one more `send_api` slot and one more chance of 2534037 while million-chat is not the conversation owner. | Shared bucket as today; 8-card cap; ownership fix tracked separately (NG7). |
 | Many DMs to one thread are throttled | A path of up to 11 DMs queued back to back can trigger Meta's per-thread limit. A throttle pauses the account's whole `send_api` bucket for `ThrottleBackoff`, so every run waits. | **[Claude]** The 8-card cap bounds the path. The pause is the existing throttle handling and ends on its own. Pacing per thread was rejected: it needs a per-contact schedule next to the per-account bucket, for a risk Meta gives no number for. |
@@ -929,7 +938,8 @@ the default of a missing `not_following` exit.
     section 7 table; the two newly valid rows join
     `TestPublish_ValidKeywordAndStepCombos`; a 9-card body → 422 with
     `{0, "", "a workflow has 2 to 8 actions"}`; exits round-trip through
-    `PUT /api/workflows/{id}`.
+    `PUT /api/workflows/{id}`; CUJ 3's draft publishes with one warning
+    and the live version changes.
 *   `internal/web/pages_test.go`:
     *   `TestEditor_FollowGateSave` keeps its expected JSON (Next action →
         `continue`, End → no key);
@@ -968,51 +978,20 @@ the default of a missing `not_following` exit.
 
 ### Rollback procedure
 
-1.  List the workflows whose live cards, or whose unfinished runs'
-    snapshots, hold exits or more than one link card:
+No workflow is live on million-chat today (Q8), so rollback is short:
 
-    ```sql
-    SELECT id FROM workflows
-    WHERE jsonb_path_exists(live_steps, '$[*].exits')
-       OR jsonb_array_length(jsonb_path_query_array(live_steps, '$[*] ? (@.kind == "link")')) > 1
-       OR id IN (SELECT workflow_id FROM runs
-                 WHERE state NOT IN ('Done', 'Failed', 'Expired')
-                   AND (jsonb_path_exists(steps, '$[*].exits')
-                        OR jsonb_array_length(jsonb_path_query_array(steps, '$[*] ? (@.kind == "link")')) > 1));
-    ```
-2.  Pause each one with the editor's Pause button (`Service.PauseWorkflow`).
-    Queued runs become Held. Waiting runs stay Waiting until a tap.
-3.  Deploy the previous image. It must start and serve against schema 13:
-    it never reads `node`, and goose ignores versions that exist only in
-    the database.
-4.  Leave the listed workflows paused until the new image is deployed
-    again. If a paused workflow must run on the old image, republish it as
-    a linear workflow with one link; its Held runs keep their branched
-    snapshot, so reset them ("reset test commenter") rather than resume
-    them.
-5.  The nightly `pg_dump` from the `backup` service (`docs/docker.md`) is
+1.  Pause every workflow whose live cards hold exits or more than one link
+    card (the editor's Pause button, `Service.PauseWorkflow`). The old
+    binary finds cards by kind and would run them wrongly.
+2.  Deploy the previous image. It starts against schema 13: it never reads
+    `node`, and goose ignores versions that exist only in the database.
+3.  The nightly `pg_dump` from the `backup` service (`docs/docker.md`) is
     the last resort.
 
 ### Verification Plan
 
 The per-phase gate above covers build, format and tests. In addition:
 
-*   **CUJ 1 on a copy of the live database.** A copy holds real tokens, so
-    nothing may reach Graph:
-    1.  Before the upgrade, find a run `Waiting` on its greeting and pause
-        its workflow:
-        `SELECT id, workflow_id FROM runs WHERE state = 'Waiting' AND step = 'greeting' LIMIT 1;`
-    2.  Upgrade, then post a signed tap to `/webhook`:
-
-        ```sh
-        BODY='{"object":"instagram","entry":[{"id":"<ig account id>","time":0,"messaging":[{"sender":{"id":"<contact ig id>"},"recipient":{"id":"<ig account id>"},"timestamp":0,"postback":{"mid":"verify-1","title":"Send it","payload":"r:<run id>:greeting"}}]}]}'
-        SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$APP_SECRET" | sed 's/^.* //')
-        curl -s -X POST "$BASE/webhook" -H "Content-Type: application/json" \
-          -H "X-Hub-Signature-256: sha256=$SIG" --data "$BODY"
-        ```
-    3.  `SELECT state, step, node FROM runs WHERE id = <run id>;` returns
-        `Held`, `follow_check`, NULL. The run is Held because its workflow
-        is paused, so the follow check is not dispatched.
 *   **CUJ 2 on test accounts**: publish CUJ 2's cards on a new reel (never
     on the three prototype reels). One test account that follows and one
     that does not each comment and tap. The follower gets card 4 only; the
