@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/million-chat/mc/internal/engine"
+	"github.com/million-chat/mc/internal/store"
 )
 
 //go:embed limits.yaml
@@ -263,4 +264,12 @@ func Apply(l Limits) {
 	engine.RetryBackoff = l.RetryBackoff
 	engine.RetryBackoffMax = l.RetryBackoffMax
 	engine.MaxRetries = l.MaxRetries
+	store.Rates = store.BucketRates{
+		PrivateReplyStart:   float64(l.PrivateReplyStartPerHour),
+		PrivateReplyCeiling: float64(l.PrivateReplyCeilingHour),
+		SendAPI:             float64(l.SendAPIPerSecond * 3600),
+		CommentReply:        float64(l.CommentReplyPerHour),
+		ProfileRead:         float64(l.ProfileReadPerHour),
+		ConvRead:            float64(l.ConvReadPerSecond * 3600),
+	}
 }

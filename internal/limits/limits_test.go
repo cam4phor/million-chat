@@ -21,8 +21,8 @@ func writeFile(t *testing.T, body string) string {
 
 func TestDefault_MatchesSlice1Values(t *testing.T) {
 	want := Limits{
-		PrivateReplyStartPerHour: 200, PrivateReplyRampPerHour: 50, PrivateReplyCeilingHour: 750, PrivateReplyFloorHour: 100,
-		SendAPIPerSecond: 100, CommentReplyPerHour: 80, ProfileReadPerHour: 200, ConvReadPerSecond: 2,
+		PrivateReplyStartPerHour: 110, PrivateReplyRampPerHour: 50, PrivateReplyCeilingHour: 750, PrivateReplyFloorHour: 100,
+		SendAPIPerSecond: 100, CommentReplyPerHour: 120, ProfileReadPerHour: 200, ConvReadPerSecond: 2,
 		RampHoldAfterThrottle: 24 * time.Hour, WindowMargin: 23 * time.Hour, GreetingDeadline: 156 * time.Hour,
 		ButtonLifetime: 7 * 24 * time.Hour, PublicReplySlot: 60 * time.Second, FollowCheckSlot: 5 * time.Second,
 		DeliveryCheckWait: 30 * time.Second, ThrottleBackoff: 90 * time.Second, ThrottleBackoffMax: 600 * time.Second,
@@ -79,7 +79,7 @@ func TestLoad_EmptyFileIsDefaults(t *testing.T) {
 func TestLoad_Rejects(t *testing.T) {
 	for name, tc := range map[string]struct{ yaml, key string }{
 		"ceiling above 750":   {"private_reply: {ceiling_per_hour: 751}", "private_reply.ceiling_per_hour must be at most 750"},
-		"start above ceiling": {"private_reply: {ceiling_per_hour: 150}", "private_reply.start_per_hour"},
+		"start above ceiling": {"private_reply: {ceiling_per_hour: 105}", "private_reply.start_per_hour"},
 		"floor above start":   {"private_reply: {floor_per_hour: 300}", "private_reply.floor_per_hour"},
 		"zero rate":           {"send_api: {per_second: 0}", "send_api.per_second"},
 		"negative rate":       {"conv_read: {per_second: -1}", "conv_read.per_second"},

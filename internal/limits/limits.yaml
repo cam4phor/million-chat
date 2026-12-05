@@ -3,7 +3,7 @@
 # duration strings such as 156h or 90s.
 
 private_reply:
-  start_per_hour: 200
+  start_per_hour: 110 # the pace the live account already runs at
   ramp_per_hour: 50 # added per 24 busy hours
   ceiling_per_hour: 750 # Meta's hard limit; may not be raised
   floor_per_hour: 100
@@ -12,7 +12,7 @@ send_api:
   per_second: 100
 
 comment_reply:
-  per_hour: 80
+  per_hour: 120 # above the live account's 109/h peak
 
 profile_read:
   per_hour: 200
