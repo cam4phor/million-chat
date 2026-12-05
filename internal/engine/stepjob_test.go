@@ -546,10 +546,12 @@ func TestApplyDeadlineRule(t *testing.T) {
 					t.Fatalf("ledger = %q", st)
 				}
 			}},
-		{"public reply skipped", &open, model.StateQueued, model.StepPublicReply, model.LimitCommentReply,
+		{"public reply queued", &open, model.StateQueued, model.StepPublicReply, model.LimitCommentReply,
 			func(t *testing.T, f *fixture, got model.Run) {
-				if st, _ := f.ledgerRow(t, model.StepPublicReply, 1); st != "skipped" {
-					t.Fatalf("ledger = %q", st)
+				var n int
+				f.pool.QueryRow(context.Background(), `SELECT count(*) FROM public_reply_queue WHERE run_id = $1`, f.run.ID).Scan(&n)
+				if n != 1 || got.Step == model.StepPublicReply {
+					t.Fatalf("queued = %d, run = %+v; want the reply queued and the run moved on", n, got)
 				}
 			}},
 		{"follow check replaced by follow ask", &open, model.StateQueued, model.StepFollowCheck, model.LimitProfileRead,

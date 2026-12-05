@@ -152,6 +152,7 @@ func AddStepWorkers(workers *river.Workers, pool *pgxpool.Pool, clk clock.Clock,
 	river.AddWorker(workers, NewStepWorker[FollowCheckArgs](pool, clk, actions, opts...))
 	river.AddWorker(workers, NewStepWorker[FollowAskArgs](pool, clk, actions, opts...))
 	river.AddWorker(workers, NewStepWorker[LinkArgs](pool, clk, actions, opts...))
+	river.AddWorker(workers, NewPublicReplyLaterWorker(pool, clk, actions))
 }
 
 // Begin is T4a (design §8.1). With the run locked it proceeds only if the run

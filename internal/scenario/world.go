@@ -356,7 +356,7 @@ func (w *World) Tick() {
 }
 
 // stepKinds are the River kinds of the six step jobs.
-var stepKinds = []string{"public_reply", "greeting", "delivery_check", "follow_check", "follow_ask", "link"}
+var stepKinds = []string{"public_reply", "greeting", "delivery_check", "follow_check", "follow_ask", "link", "public_reply_later"}
 
 // workStepJobs works every available step job with the generic step worker
 // (fake clock, fake Meta), deleting each afterwards, until none remain.
@@ -384,6 +384,9 @@ func (w *World) workStepJobs() {
 }
 
 func workStep(w *World, acts engine.Actions, row *rivertype.JobRow) error {
+	if row.Kind == (engine.PublicReplyLaterArgs{}).Kind() {
+		return work(w.Ctx, engine.NewPublicReplyLaterWorker(w.Pool, w.Clock, acts), row)
+	}
 	switch model.Step(row.Kind) {
 	case model.StepPublicReply:
 		return work(w.Ctx, engine.NewStepWorker[engine.PublicReplyArgs](w.Pool, w.Clock, acts), row)

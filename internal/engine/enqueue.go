@@ -110,11 +110,9 @@ func lastColumn(ctx context.Context, tx pgx.Tx, r *model.Run, step model.Step, n
 		r.State = model.StateDone
 		return "", nil
 	}
-	// public_reply: skipped, run continues.
-	if _, err := tx.Exec(ctx, `INSERT INTO run_steps (run_id, step, attempt, state, done_at)
-		VALUES ($1, $2, $3, 'skipped', $4) ON CONFLICT (run_id, step, attempt) DO NOTHING`,
-		r.ID, model.StepPublicReply, r.Attempt, now); err != nil {
-		return "", fmt.Errorf("enqueue: ledger: %w", err)
+	// public_reply: it waits in the side queue and the run continues now.
+	if err := deferPublicReply(ctx, tx, r, now); err != nil {
+		return "", err
 	}
 	next, ok := NextStep(r.Steps, model.StepPublicReply, nil)
 	if !ok {

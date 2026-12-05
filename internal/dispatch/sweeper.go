@@ -46,6 +46,7 @@ func Sweep(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock) error {
 			sweepEach(ctx, pool, `r WHERE state = 'Calling' AND call_started_at < $1`, stuck,
 				func(tx pgx.Tx, r *model.Run) error { return endCalling(ctx, tx, clk, r, stuck) }),
 			sweepDeadlines(ctx, pool, clk),
+			engine.SweepQueuedReplies(ctx, pool, clk, stuck),
 		)
 	})
 	return err
