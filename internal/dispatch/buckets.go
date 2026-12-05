@@ -48,6 +48,14 @@ func release(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, riv *rive
 				return err
 			}
 		}
+		if b.kind == model.LimitCommentReply && released < n {
+			// Slots the runs left go to queued public replies (review item 2).
+			k, err := engine.ReleaseQueuedReplies(ctx, tx, riv, b.acct, now, n-released)
+			if err != nil {
+				return err
+			}
+			released += k
+		}
 		if released > 0 {
 			nextSlot = start.Add(time.Duration(released) * interval)
 		}

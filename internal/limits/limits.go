@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/million-chat/mc/internal/engine"
+	"github.com/million-chat/mc/internal/store"
 )
 
 //go:embed limits.yaml
@@ -35,7 +36,6 @@ type Limits struct {
 	GreetingDeadline      time.Duration
 	ButtonLifetime        time.Duration
 	PublicReplySlot       time.Duration
-	FollowCheckSlot       time.Duration
 	DeliveryCheckWait     time.Duration
 	ThrottleBackoff       time.Duration
 	ThrottleBackoffMax    time.Duration
@@ -93,7 +93,6 @@ type file struct {
 		GreetingDeadline string `yaml:"greeting_deadline"`
 		ButtonLifetime   string `yaml:"button_lifetime"`
 		PublicReplySlot  string `yaml:"public_reply_slot"`
-		FollowCheckSlot  string `yaml:"follow_check_slot"`
 		DeliveryCheck    string `yaml:"delivery_check_wait"`
 		ThrottleBackoff  string `yaml:"throttle_backoff"`
 		ThrottleMax      string `yaml:"throttle_backoff_max"`
@@ -164,7 +163,6 @@ func (f *file) convert() (Limits, error) {
 		GreetingDeadline:      dur("timings.greeting_deadline", t.GreetingDeadline),
 		ButtonLifetime:        dur("timings.button_lifetime", t.ButtonLifetime),
 		PublicReplySlot:       dur("timings.public_reply_slot", t.PublicReplySlot),
-		FollowCheckSlot:       dur("timings.follow_check_slot", t.FollowCheckSlot),
 		DeliveryCheckWait:     dur("timings.delivery_check_wait", t.DeliveryCheck),
 		ThrottleBackoff:       dur("timings.throttle_backoff", t.ThrottleBackoff),
 		ThrottleBackoffMax:    dur("timings.throttle_backoff_max", t.ThrottleMax),
@@ -254,7 +252,6 @@ func Apply(l Limits) {
 	engine.GreetingDeadline = l.GreetingDeadline
 	engine.ButtonLifetime = l.ButtonLifetime
 	engine.PublicReplySlot = l.PublicReplySlot
-	engine.FollowCheckSlot = l.FollowCheckSlot
 	engine.DeliveryCheckWait = l.DeliveryCheckWait
 	engine.ThrottleBackoff = l.ThrottleBackoff
 	engine.ThrottleBackoffMax = l.ThrottleBackoffMax
@@ -263,4 +260,12 @@ func Apply(l Limits) {
 	engine.RetryBackoff = l.RetryBackoff
 	engine.RetryBackoffMax = l.RetryBackoffMax
 	engine.MaxRetries = l.MaxRetries
+	store.Rates = store.BucketRates{
+		PrivateReplyStart:   float64(l.PrivateReplyStartPerHour),
+		PrivateReplyCeiling: float64(l.PrivateReplyCeilingHour),
+		SendAPI:             float64(l.SendAPIPerSecond * 3600),
+		CommentReply:        float64(l.CommentReplyPerHour),
+		ProfileRead:         float64(l.ProfileReadPerHour),
+		ConvRead:            float64(l.ConvReadPerSecond * 3600),
+	}
 }

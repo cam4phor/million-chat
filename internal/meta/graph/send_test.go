@@ -212,6 +212,39 @@ func TestUsageHeader(t *testing.T) {
 	}
 }
 
+// Review item 7: first DMs and public replies report their usage in
+// X-Business-Use-Case-Usage, not X-App-Usage. The larger figure counts.
+func TestBusinessUseCaseUsageHeader(t *testing.T) {
+	cases := []struct {
+		name, app, buc string
+		want           float64
+	}{
+		{"buc only", ``, `{"1550":[{"type":"messenger","call_count":12,"total_cputime":3,"total_time":70,"estimated_time_to_regain_access":0}]}`, 70},
+		{"buc larger", `{"call_count":5}`, `{"17841":[{"type":"instagram","call_count":40}],"99":[{"type":"pages","call_count":91}]}`, 91},
+		{"app larger", `{"call_count":60}`, `{"17841":[{"type":"instagram","call_count":20}]}`, 60},
+		{"buc malformed", `{"call_count":5}`, `{oops`, 5},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := newServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				if tc.app != "" {
+					w.Header().Set("X-App-Usage", tc.app)
+				}
+				w.Header().Set("X-Business-Use-Case-Usage", tc.buc)
+				w.Write([]byte(`{"message_id":"m"}`))
+			})
+			obs := &obsRec{}
+			c := newClient(srv, obs, 0)
+			if _, err := c.SendDM(context.Background(), 1, "U1", meta.Message{Text: "x"}); err != nil {
+				t.Fatal(err)
+			}
+			if len(obs.calls) != 1 || obs.calls[0].pct != tc.want {
+				t.Fatalf("observer = %+v, want usage %v", obs.calls, tc.want)
+			}
+		})
+	}
+}
+
 func TestObserver_ErrorReportsCode(t *testing.T) {
 	srv, _ := newServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-App-Usage", `{"call_count":99}`)

@@ -21,10 +21,10 @@ func writeFile(t *testing.T, body string) string {
 
 func TestDefault_MatchesSlice1Values(t *testing.T) {
 	want := Limits{
-		PrivateReplyStartPerHour: 200, PrivateReplyRampPerHour: 50, PrivateReplyCeilingHour: 750, PrivateReplyFloorHour: 100,
-		SendAPIPerSecond: 100, CommentReplyPerHour: 80, ProfileReadPerHour: 200, ConvReadPerSecond: 2,
+		PrivateReplyStartPerHour: 110, PrivateReplyRampPerHour: 50, PrivateReplyCeilingHour: 750, PrivateReplyFloorHour: 100,
+		SendAPIPerSecond: 100, CommentReplyPerHour: 120, ProfileReadPerHour: 200, ConvReadPerSecond: 2,
 		RampHoldAfterThrottle: 24 * time.Hour, WindowMargin: 23 * time.Hour, GreetingDeadline: 156 * time.Hour,
-		ButtonLifetime: 7 * 24 * time.Hour, PublicReplySlot: 60 * time.Second, FollowCheckSlot: 5 * time.Second,
+		ButtonLifetime: 7 * 24 * time.Hour, PublicReplySlot: 60 * time.Second,
 		DeliveryCheckWait: 30 * time.Second, ThrottleBackoff: 90 * time.Second, ThrottleBackoffMax: 600 * time.Second,
 		Code368Pause: 24 * time.Hour, RepeatCommentResend: time.Hour,
 		RetryBackoff: 30 * time.Second, RetryBackoffMax: 10 * time.Minute, MaxRetries: 6,
@@ -48,7 +48,7 @@ func TestDefault_MatchesEngineInitialValues(t *testing.T) {
 		engine.PrivateReplyStartPerHour, engine.PrivateReplyRampPerHour, engine.PrivateReplyCeilingHour, engine.PrivateReplyFloorHour,
 		engine.SendAPIPerSecond, engine.CommentReplyPerHour, engine.ProfileReadPerHour, engine.ConvReadPerSecond,
 		engine.RampHoldAfterThrottle, engine.WindowMargin, engine.GreetingDeadline, engine.ButtonLifetime,
-		engine.PublicReplySlot, engine.FollowCheckSlot, engine.DeliveryCheckWait, engine.ThrottleBackoff,
+		engine.PublicReplySlot, engine.DeliveryCheckWait, engine.ThrottleBackoff,
 		engine.ThrottleBackoffMax, engine.Code368Pause, engine.RepeatCommentResend, engine.RetryBackoff,
 		engine.RetryBackoffMax, engine.MaxRetries, d.Retention,
 	}
@@ -79,7 +79,7 @@ func TestLoad_EmptyFileIsDefaults(t *testing.T) {
 func TestLoad_Rejects(t *testing.T) {
 	for name, tc := range map[string]struct{ yaml, key string }{
 		"ceiling above 750":   {"private_reply: {ceiling_per_hour: 751}", "private_reply.ceiling_per_hour must be at most 750"},
-		"start above ceiling": {"private_reply: {ceiling_per_hour: 150}", "private_reply.start_per_hour"},
+		"start above ceiling": {"private_reply: {ceiling_per_hour: 105}", "private_reply.start_per_hour"},
 		"floor above start":   {"private_reply: {floor_per_hour: 300}", "private_reply.floor_per_hour"},
 		"zero rate":           {"send_api: {per_second: 0}", "send_api.per_second"},
 		"negative rate":       {"conv_read: {per_second: -1}", "conv_read.per_second"},

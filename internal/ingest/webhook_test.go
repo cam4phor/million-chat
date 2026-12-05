@@ -85,6 +85,24 @@ func TestWebhook_CommentStoredOnceAndRouteJobQueued(t *testing.T) {
 	}
 }
 
+// Review item 8: a reply inside a comment thread (parent_id set) never starts
+// a flow, as the live script already does; only top-level comments do.
+func TestWebhook_ThreadReplyIgnored(t *testing.T) {
+	w := scenario.New(t)
+	w.Account("creator")
+	body := `{"object":"instagram","entry":[{"id":"creator","time":1700000000,"changes":[{"field":"comments","value":` +
+		`{"id":"c2","parent_id":"c1","text":"link","from":{"id":"ann","username":"ann"},"media":{"id":"m1"}}}]}]}`
+	if rec := post(w, body, w.Sign(body)); rec.Code != 200 {
+		t.Fatalf("code = %d, want 200", rec.Code)
+	}
+	if n := count(t, w, `SELECT count(*) FROM comments`); n != 0 {
+		t.Fatalf("comments = %d, want 0", n)
+	}
+	if n := count(t, w, `SELECT count(*) FROM river_job WHERE kind = 'route'`); n != 0 {
+		t.Fatalf("route jobs = %d, want 0", n)
+	}
+}
+
 func TestWebhook_BadEntryDoesNotFailBatch(t *testing.T) {
 	w := scenario.New(t)
 	w.Account("creator")

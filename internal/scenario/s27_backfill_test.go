@@ -60,8 +60,13 @@ func TestS27_Backfill(t *testing.T) {
 	if n := len(w.callsOf(metafake.KindSubscribe)); n != 1 {
 		t.Fatalf("subscribe calls after second check = %d, want 1", n)
 	}
-	if n := len(w.callsOf(metafake.KindListComments)); n != 1 {
-		t.Fatalf("list_comments calls after second check = %d, want 1 (one media, one backfill)", n)
+	// Every check reconciles (review item 5): it lists again, and comment_id
+	// dedup keeps the comments and runs as they were.
+	if n := len(w.callsOf(metafake.KindListComments)); n != 2 {
+		t.Fatalf("list_comments calls after second check = %d, want 2 (one per check)", n)
+	}
+	if got := w.RunCount(); got != 3 {
+		t.Fatalf("runs after second check = %d, want 3", got)
 	}
 }
 

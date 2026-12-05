@@ -158,6 +158,9 @@ func runWith(ctx context.Context, cfg config, publicLn, adminLn net.Listener, op
 		return err
 	}
 	defer pool.Close()
+	if err := store.SyncBucketRates(ctx, pool); err != nil { // a changed limits file reaches connected accounts
+		return err
+	}
 
 	var clk clock.Clock = clock.System{}
 	if opts.Clock != nil {

@@ -142,7 +142,8 @@ func setSlot(t *testing.T, f *fixture, kind model.LimitKind, slot time.Time) {
 }
 
 func TestEnqueue_FollowCheckSlotInTime(t *testing.T) {
-	f := newFixture(t, "active", nil, defaultSteps)
+	w := t0.Add(23 * time.Hour)
+	f := newFixture(t, "active", &w, defaultSteps)
 	setSlot(t, f, model.LimitProfileRead, t0.Add(4*time.Second))
 	f.enqueue(t, model.StepFollowCheck)
 	if step, state, kind, _, _ := f.stored(t); step != "follow_check" || state != "Queued" || kind != "profile_read" {
@@ -150,8 +151,23 @@ func TestEnqueue_FollowCheckSlotInTime(t *testing.T) {
 	}
 }
 
-func TestEnqueue_FollowCheckNoSlotGoesToFollowAsk(t *testing.T) {
-	f := newFixture(t, "active", nil, defaultSteps)
+// Review item 1: a busy profile_read bucket must not count as "not
+// following". With the window open, the check waits for its slot.
+func TestEnqueue_FollowCheckWaitsForSlotWhileWindowOpen(t *testing.T) {
+	w := t0.Add(23 * time.Hour)
+	f := newFixture(t, "active", &w, defaultSteps)
+	setSlot(t, f, model.LimitProfileRead, t0.Add(17*time.Second))
+	f.enqueue(t, model.StepFollowCheck)
+	if step, state, kind, _, _ := f.stored(t); step != "follow_check" || state != "Queued" || kind != "profile_read" {
+		t.Fatalf("got %s %s %s, want follow_check Queued profile_read", step, state, kind)
+	}
+}
+
+// Only a check that cannot run before the window closes falls to the
+// not-following rule.
+func TestEnqueue_FollowCheckNoSlotBeforeWindowEndGoesToFollowAsk(t *testing.T) {
+	w := t0.Add(5 * time.Second)
+	f := newFixture(t, "active", &w, defaultSteps)
 	setSlot(t, f, model.LimitProfileRead, t0.Add(10*time.Second))
 	f.enqueue(t, model.StepFollowCheck)
 	step, state, kind, _, _ := f.stored(t)
@@ -166,8 +182,10 @@ func TestEnqueue_FollowCheckNoSlotGoesToFollowAsk(t *testing.T) {
 }
 
 func TestEnqueue_FollowCheckQueueAheadCounts(t *testing.T) {
-	// profile_read rate 200/h = 18 s per slot: one run ahead pushes past 5 s.
-	f := newFixture(t, "active", nil, defaultSteps)
+	// profile_read rate 200/h = 18 s per slot: one run ahead pushes past a
+	// window that closes in 10 s.
+	w := t0.Add(10 * time.Second)
+	f := newFixture(t, "active", &w, defaultSteps)
 	if _, err := f.pool.Exec(context.Background(), `INSERT INTO contacts (ig_account_id, ig_user_id) VALUES ($1,'v')`, f.run.IGAccountID); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +200,40 @@ func TestEnqueue_FollowCheckQueueAheadCounts(t *testing.T) {
 	}
 }
 
-func TestEnqueue_PublicReplyNoSlotSkipsAndMovesOn(t *testing.T) {
+// A queued reply older than PublicReplyQueueMax is dropped as skipped; one
+// whose job never finished is recorded uncertain and not sent again.
+func TestSweepQueuedReplies(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		queued     time.Time
+		dispatched *time.Time
+		want       string
+	}{
+		{"too old", t0.Add(-25 * time.Hour), nil, "skipped"},
+		{"stuck job", t0.Add(-time.Hour), ptr(t0.Add(-10 * time.Minute)), "uncertain"},
+		{"waiting", t0.Add(-time.Hour), nil, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, "active", nil, replySteps)
+			if _, err := f.pool.Exec(context.Background(), `INSERT INTO public_reply_queue (run_id, ig_account_id, attempt, queued_at, dispatched_at)
+				VALUES ($1, $2, 1, $3, $4)`, f.run.ID, f.run.IGAccountID, c.queued, c.dispatched); err != nil {
+				t.Fatal(err)
+			}
+			if err := engine.SweepQueuedReplies(context.Background(), f.pool, f.clk, t0.Add(-2*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if st, _ := f.ledgerRow(t, model.StepPublicReply, 1); st != c.want {
+				t.Fatalf("ledger = %q, want %q", st, c.want)
+			}
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// Review item 2: a public reply with no slot in time waits in the side queue
+// and the run moves on; nothing is written to the ledger yet.
+func TestEnqueue_PublicReplyNoSlotQueuesAndMovesOn(t *testing.T) {
 	f := newFixture(t, "active", nil, replySteps)
 	f.run.Step = model.StepPublicReply
 	setSlot(t, f, model.LimitCommentReply, t0.Add(2*time.Minute))
@@ -191,11 +242,11 @@ func TestEnqueue_PublicReplyNoSlotSkipsAndMovesOn(t *testing.T) {
 	if step != "greeting" || state != "Queued" || kind != "private_reply" {
 		t.Fatalf("got %s %s %s", step, state, kind)
 	}
-	var st string
-	var n int
-	f.pool.QueryRow(context.Background(), `SELECT count(*), min(state) FROM run_steps WHERE run_id=$1 AND step='public_reply' AND attempt=1`, f.run.ID).Scan(&n, &st)
-	if n != 1 || st != "skipped" {
-		t.Fatalf("ledger rows=%d state=%s", n, st)
+	var queued, ledger int
+	f.pool.QueryRow(context.Background(), `SELECT count(*) FROM public_reply_queue WHERE run_id=$1 AND attempt=1 AND dispatched_at IS NULL`, f.run.ID).Scan(&queued)
+	f.pool.QueryRow(context.Background(), `SELECT count(*) FROM run_steps WHERE run_id=$1 AND step='public_reply'`, f.run.ID).Scan(&ledger)
+	if queued != 1 || ledger != 0 {
+		t.Fatalf("queued=%d ledger rows=%d, want 1 and 0", queued, ledger)
 	}
 }
 

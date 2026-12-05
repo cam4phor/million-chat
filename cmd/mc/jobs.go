@@ -145,7 +145,8 @@ func periodicJobs() []*river.PeriodicJob {
 	return []*river.PeriodicJob{
 		every(time.Second, dispatcherArgs{}),
 		every(time.Minute, sweeperArgs{}),
-		every(time.Hour, subscriptionArgs{}),
+		every(30*time.Minute, subscriptionArgs{}), // also reconciles missed comments
+
 		every(6*time.Hour, tokensArgs{}),
 		every(time.Hour, retentionArgs{}),
 	}

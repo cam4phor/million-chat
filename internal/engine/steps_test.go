@@ -53,7 +53,7 @@ func TestDeadline(t *testing.T) {
 		{"link", "link", open, r, win},
 		{"delivery check", "delivery_check", open, r, win},
 		{"public reply", "public_reply", open, r, due.Add(60 * time.Second)},
-		{"follow check", "follow_check", open, r, due.Add(5 * time.Second)},
+		{"follow check", "follow_check", open, r, win}, // waits for a slot until the window closes
 		{"waiting", "link", open, waiting, btn.Add(168 * time.Hour)},
 		{"link nil window", "link", closed, r, time.Time{}},
 	}

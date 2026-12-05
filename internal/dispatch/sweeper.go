@@ -46,6 +46,7 @@ func Sweep(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock) error {
 			sweepEach(ctx, pool, `r WHERE state = 'Calling' AND call_started_at < $1`, stuck,
 				func(tx pgx.Tx, r *model.Run) error { return endCalling(ctx, tx, clk, r, stuck) }),
 			sweepDeadlines(ctx, pool, clk),
+			engine.SweepQueuedReplies(ctx, pool, clk, stuck),
 		)
 	})
 	return err
@@ -141,11 +142,9 @@ func sweepDeadlines(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock) er
 		WHERE r.state IN ('Queued', 'Held', 'Waiting') AND CASE
 			WHEN r.state = 'Waiting' THEN COALESCE(r.button_sent_at + make_interval(secs => $2), '-infinity') <= $1
 			WHEN r.step = 'public_reply' THEN r.due_at + make_interval(secs => $3) <= $1
-			WHEN r.step = 'follow_check' THEN r.due_at + make_interval(secs => $4) <= $1
-			WHEN r.step = 'greeting' AND r.limit_kind <> 'send_api' THEN COALESCE(cm.commented_at + make_interval(secs => $5), '-infinity') <= $1
+			WHEN r.step = 'greeting' AND r.limit_kind <> 'send_api' THEN COALESCE(cm.commented_at + make_interval(secs => $4), '-infinity') <= $1
 			ELSE COALESCE(c.window_until, '-infinity') <= $1 END`,
-		now, engine.ButtonLifetime.Seconds(), engine.PublicReplySlot.Seconds(), engine.FollowCheckSlot.Seconds(),
-		engine.GreetingDeadline.Seconds())
+		now, engine.ButtonLifetime.Seconds(), engine.PublicReplySlot.Seconds(), engine.GreetingDeadline.Seconds())
 	if err != nil {
 		return err
 	}

@@ -134,9 +134,10 @@ type change struct {
 }
 
 type commentValue struct {
-	ID   string `json:"id"`
-	Text string `json:"text"`
-	From struct {
+	ID       string `json:"id"`
+	ParentID string `json:"parent_id"` // set on a reply inside a comment thread
+	Text     string `json:"text"`
+	From     struct {
 		ID       string `json:"id"`
 		Username string `json:"username"`
 	} `json:"from"`
@@ -274,6 +275,9 @@ func (h *handler) storeComment(ctx context.Context, tx pgx.Tx, e entry, acctID i
 	}
 	if v.ID == "" || v.From.ID == "" || v.Media.ID == "" {
 		return errors.New("comment lacks id, from.id or media.id")
+	}
+	if v.ParentID != "" {
+		return nil // review item 8: only top-level comments start a flow
 	}
 	return insertComment(ctx, tx, h.river, acctID, e.ID, v.ID, v.Media.ID, v.Text, value, time.Unix(e.Time, 0).UTC(), now)
 }

@@ -52,7 +52,7 @@ func New() *Metrics {
 		sendMessages: prometheus.NewCounter(prometheus.CounterOpts{Name: "mc_send_api_messages_total", Help: "Messages sent (public_reply, greeting, follow_ask, link calls that reached Meta)."}),
 		uncertain:    prometheus.NewCounter(prometheus.CounterOpts{Name: "mc_delivery_uncertain_total", Help: "Sends whose delivery is uncertain."}),
 		metaCalls:    prometheus.NewCounterVec(prometheus.CounterOpts{Name: "mc_meta_calls_total", Help: "Meta calls by kind and HTTP status (0: no response)."}, []string{"kind", "status"}),
-		appUsage:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "mc_meta_app_usage_percent", Help: "Largest X-App-Usage figure last seen."}),
+		appUsage:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "mc_meta_app_usage_percent", Help: "Largest Meta usage figure last seen (X-App-Usage or X-Business-Use-Case-Usage)."}),
 		state:        newStateCollector(),
 		resubscribed: prometheus.NewCounter(prometheus.CounterOpts{Name: "mc_account_resubscribed_total", Help: "Webhook subscriptions the hourly check had to restore."}),
 	}

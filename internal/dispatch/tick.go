@@ -60,8 +60,10 @@ func dueBuckets(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock) ([]buc
 	rows, err := pool.Query(ctx, `
 		SELECT b.ig_account_id, b.limit_kind FROM rate_buckets b
 		WHERE b.limit_kind <> 'all'
-		  AND EXISTS (SELECT 1 FROM runs r WHERE r.ig_account_id = b.ig_account_id AND r.limit_kind = b.limit_kind
-		              AND r.state = 'Queued' AND r.due_at <= $1)
+		  AND (EXISTS (SELECT 1 FROM runs r WHERE r.ig_account_id = b.ig_account_id AND r.limit_kind = b.limit_kind
+		               AND r.state = 'Queued' AND r.due_at <= $1)
+		       OR (b.limit_kind = 'comment_reply' AND EXISTS (SELECT 1 FROM public_reply_queue q
+		               WHERE q.ig_account_id = b.ig_account_id AND q.dispatched_at IS NULL)))
 		  AND NOT EXISTS (SELECT 1 FROM rate_buckets p WHERE p.ig_account_id = b.ig_account_id
 		                  AND p.limit_kind IN (b.limit_kind, 'all') AND p.paused_until > $1)
 		ORDER BY b.next_slot, b.ig_account_id, b.limit_kind`, clk.Now())
